@@ -20,6 +20,8 @@ Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d
 | `test/accounts.test.js`, `test/config.test.js`, `test/account-ui.test.js`, `test/grpc.test.js`, `test/homegraph-api.test.js`, `test/homegraph-push.test.js`, `test/supportdump.test.js` | Task 008A authentication and session regressions | Opening comments |
 | `src/config.js`, `src/system.js`, `src/api/protobuf.js`, `src/api/homegraph.js` | Explicit home grants, source isolation, cache retirement and command permissions | Source headers |
 | `test/account-ui-server.test.js`, `test/account-ui.test.js`, `test/cloud-flow.test.js`, `test/config.test.js`, `test/helpers/platform-harness.js`, `test/homeaway.test.js`, `test/homegraph-api.test.js`, `test/hvac.test.js`, `test/mapping-contracts.test.js`, `test/platform.test.js`, `test/system-commands.test.js`, `test/system.test.js`, `test/weather.test.js` | Task 009 permission regressions and explicit home fixtures | Opening comments |
+| `src/plugins/protect.js`, `src/system.js` | Protect alarm safety: explicit alarm states, retained alarms on unknown or offline input, faulted restore until fresh state | Source headers |
+| `test/protect.test.js`, `test/device-state.test.js`, `test/helpers/discovery-fixtures.js` | Task 011 Protect alarm state expectations and explicit fixtures | Opening comments |
 | `package.json` | Identity, private flag, maintainer, links and packaged files | Package description |
 | `config.schema.json` | Alias, default name, home exclusion defaults and guidance | Nested schema description |
 | `package-lock.json` | Root name, version and funding metadata in Task 006 | No embedded notice. See below |
@@ -27,7 +29,7 @@ Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d
 ## Other classifications
 
 - Unchanged relocation from `.github/workflows/npm-publish.yml` to `.github/tests/npm-publish.yml`. The archived test fixture is byte-identical to upstream.
-- New fork files are `UPSTREAM.md`, `MODIFICATIONS.md`, `homebridge-ui/public/icons/essentials.svg` and `test/ownership.test.js`. Fork planning, requirements, verification and research documents previously in the repository are now maintained outside it.
+- New fork files are `UPSTREAM.md`, `MODIFICATIONS.md`, `homebridge-ui/public/icons/essentials.svg`, `test/ownership.test.js` and `test/protect-safety.test.js`. Fork planning, requirements, verification and research documents previously in the repository are now maintained outside it.
 - The licence, original credits, submodule pins and inherited implementation history remain intact.
 
 ## Open source review

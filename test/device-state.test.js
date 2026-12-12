@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for retained Protect alarms while offline.
 // Verify device HAP state, characteristic initialization, cached identity and Eve history setup.
 // Fixture setup remains local to the contract it supports.
 import { getResourceKey } from '../src/utils.js';
@@ -356,8 +357,10 @@ HomeKitDevice.EVEHOME = HomeKitHistory;
         assert.equal(flow.device.motionService !== undefined, wired === false);
         for (let alarm of [true, false]) {
           await flow.device.update({ ...data, smoke_status: alarm, co_status: alarm, detected_motion: alarm });
-          assert.equal(value(flow.device.smokeService, C.SmokeDetected), alarm === true ? 1 : 0);
-          assert.equal(value(flow.device.carbonMonoxideService, C.CarbonMonoxideDetected), alarm === true ? 1 : 0);
+          // An offline Protect cannot confirm a clear, so a raised alarm is retained.
+          let detected = alarm === true || data.online === false ? 1 : 0;
+          assert.equal(value(flow.device.smokeService, C.SmokeDetected), detected);
+          assert.equal(value(flow.device.carbonMonoxideService, C.CarbonMonoxideDetected), detected);
           assert.equal(value(flow.device.smokeService, C.StatusActive), active);
           assert.equal(value(flow.device.smokeService, C.StatusFault), smokeFault);
           assert.equal(value(flow.device.carbonMonoxideService, C.StatusFault), coFault);

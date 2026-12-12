@@ -4,6 +4,8 @@
 
 ## [0.1.0-alpha.1]
 
+- Protect alarms now fail safe. Smoke and carbon monoxide clear only when an online Protect reports a recognised clear state. Unknown, unrecognised or missing alarm states keep any raised alarm and report a fault on that sensor alone. Protobuf Heads-Up states now report as detected. After a restart, restored smoke and CO sensors show as faulted until fresh state arrives. Verified with offline fixtures only, not on hardware.
+
 - Homes now start disabled. Enable each uniquely named home explicitly before using its devices. Device preferences and manual entries cannot bypass the home rule. Revoking permission retires affected routes and accessories. If no home is enabled, startup removes restored accessories belonging to this platform.
 
 - Fixed authentication retries, token renewal timing and stale session cleanup. Sign-in failures now give recovery guidance. Limited authentication response sizes, tightened refresh token validation and removed private error text from session and transport diagnostics. Verified with offline fixtures only.

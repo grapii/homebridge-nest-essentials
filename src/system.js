@@ -1,5 +1,5 @@
 // System - cloud data and HomeKit device management
-// Modified by the Nest Essentials fork for identity, cache retirement, credential delivery and home permissions.
+// Modified by the Nest Essentials fork for identity, cache retirement, credential delivery, home permissions and restored alarm faults.
 //
 // Coordinates configuration, accounts and device modules. Commits source batches
 // to an account/source-scoped cache and coalesces changed fields for
@@ -156,6 +156,21 @@ export default class NestEssentials {
     // Accessory has the required AccessoryInformation service, so we can add the restored accessory to the accessories cache
     // This allows us to track if it has already been registered
     this.cachedAccessories.push(accessory);
+
+    // Cached alarm values are not fresh evidence. Until the device plugin receives
+    // current state, restored smoke and CO sensors report inactive and faulted.
+    // Detected alarms are retained rather than cleared.
+    let { Service, Characteristic } = this.api.hap;
+    for (let service of accessory.services ?? []) {
+      if ([Service.SmokeSensor.UUID, Service.CarbonMonoxideSensor.UUID].includes(service.UUID) === true) {
+        if (service.testCharacteristic(Characteristic.StatusActive) === true) {
+          service.updateCharacteristic(Characteristic.StatusActive, false);
+        }
+        if (service.testCharacteristic(Characteristic.StatusFault) === true) {
+          service.updateCharacteristic(Characteristic.StatusFault, Characteristic.StatusFault.GENERAL_FAULT);
+        }
+      }
+    }
   }
 
   #createAccounts() {

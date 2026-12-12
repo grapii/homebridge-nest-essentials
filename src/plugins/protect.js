@@ -1,4 +1,5 @@
 // Nest Protect - HomeKit integration
+// Modified by the Nest Essentials fork for alarm state safety: unknown, offline or restored state never reports a confirmed clear.
 // Part of homebridge-nest-accfactory
 //
 // Maps Nest Protect alarms, battery and availability to HomeKit smoke and carbon
@@ -31,6 +32,18 @@ const PROTECT_MODELS = [
   [/^(?:nest\.resource\.NestProtect2BatteryPoweredResource$|NEST_PROTECT_2_BATTERY\.)/, 'Protect (2nd gen, battery)'],
 ];
 
+// Protobuf SafetyAlarmTrait.AlarmState. Only IDLE is a confirmed clear; Heads-Up
+// states precede an alarm and are reported as detected. Unspecified, unknown or
+// absent states are not evidence and stay undefined.
+function protobufAlarmState(alarm) {
+  let state = alarm?.alarmState;
+  return ['ALARM_STATE_ALARM', 'ALARM_STATE_HEADS_UP1', 'ALARM_STATE_HEADS_UP2'].includes(state) === true
+    ? true
+    : state === 'ALARM_STATE_IDLE'
+      ? false
+      : undefined;
+}
+
 function hasSafetySummaryFailure(raw, failureType) {
   if (typeof failureType !== 'string' || failureType.trim() === '') {
     return false;
@@ -45,7 +58,7 @@ function hasSafetySummaryFailure(raw, failureType) {
 
 export default class NestProtect extends HomeKitDevice {
   static TYPE = DEVICE_TYPE.PROTECT;
-  static VERSION = '2026.12.10'; // Code version
+  static VERSION = '2026.12.12'; // Code version
 
   batteryService = undefined;
   smokeService = undefined;
@@ -107,6 +120,13 @@ export default class NestProtect extends HomeKitDevice {
 
     this.addCharacteristic(this.carbonMonoxideService, this.hap.Characteristic.StatusActive);
     this.addCharacteristic(this.carbonMonoxideService, this.hap.Characteristic.StatusFault);
+
+    // Restored HAP values are not fresh evidence. Report both sensors as inactive
+    // and faulted until an update supplies current state; retained alarms stay set.
+    for (let service of [this.smokeService, this.carbonMonoxideService]) {
+      service.updateCharacteristic(this.hap.Characteristic.StatusActive, false);
+      service.updateCharacteristic(this.hap.Characteristic.StatusFault, this.hap.Characteristic.StatusFault.GENERAL_FAULT);
+    }
 
     // Setup battery service if not already present on the accessory
     this.batteryService = this.addService(this.hap.Service.Battery, '', 1, { hidden: true });
@@ -191,19 +211,24 @@ export default class NestProtect extends HomeKitDevice {
     // If Protect isn't online, replacement date has passed, or smoke self-test failed, report fault in HomeKit
     this.smokeService.updateCharacteristic(this.hap.Characteristic.StatusActive, isProtectActive);
 
+    // Each alarm is independent. A known alarm is always raised. A clear needs a
+    // known state from an online device; unknown state keeps the alarm and faults.
+    let smokeKnown = typeof deviceData.smoke_status === 'boolean';
     this.smokeService.updateCharacteristic(
       this.hap.Characteristic.StatusFault,
-      isProtectActive === true && deviceData.smoke_test_passed !== false
+      isProtectActive === true && smokeKnown === true && deviceData.smoke_test_passed !== false
         ? this.hap.Characteristic.StatusFault.NO_FAULT
         : this.hap.Characteristic.StatusFault.GENERAL_FAULT,
     );
 
-    this.smokeService.updateCharacteristic(
-      this.hap.Characteristic.SmokeDetected,
-      deviceData.smoke_status === true
-        ? this.hap.Characteristic.SmokeDetected.SMOKE_DETECTED
-        : this.hap.Characteristic.SmokeDetected.SMOKE_NOT_DETECTED,
-    );
+    if (deviceData.smoke_status === true || (deviceData.smoke_status === false && deviceData.online === true)) {
+      this.smokeService.updateCharacteristic(
+        this.hap.Characteristic.SmokeDetected,
+        deviceData.smoke_status === true
+          ? this.hap.Characteristic.SmokeDetected.SMOKE_DETECTED
+          : this.hap.Characteristic.SmokeDetected.SMOKE_NOT_DETECTED,
+      );
+    }
 
     if (deviceData.smoke_status === true && this.deviceData.smoke_status === false) {
       this?.log?.warn?.('Smoke detected in "%s"', deviceData.description);
@@ -216,19 +241,22 @@ export default class NestProtect extends HomeKitDevice {
     // Update carbon monoxide details
     this.carbonMonoxideService.updateCharacteristic(this.hap.Characteristic.StatusActive, isProtectActive);
 
+    let coKnown = typeof deviceData.co_status === 'boolean';
     this.carbonMonoxideService.updateCharacteristic(
       this.hap.Characteristic.StatusFault,
-      isProtectActive === true && deviceData.co_test_passed !== false
+      isProtectActive === true && coKnown === true && deviceData.co_test_passed !== false
         ? this.hap.Characteristic.StatusFault.NO_FAULT
         : this.hap.Characteristic.StatusFault.GENERAL_FAULT,
     );
 
-    this.carbonMonoxideService.updateCharacteristic(
-      this.hap.Characteristic.CarbonMonoxideDetected,
-      deviceData.co_status === true
-        ? this.hap.Characteristic.CarbonMonoxideDetected.CO_LEVELS_ABNORMAL
-        : this.hap.Characteristic.CarbonMonoxideDetected.CO_LEVELS_NORMAL,
-    );
+    if (deviceData.co_status === true || (deviceData.co_status === false && deviceData.online === true)) {
+      this.carbonMonoxideService.updateCharacteristic(
+        this.hap.Characteristic.CarbonMonoxideDetected,
+        deviceData.co_status === true
+          ? this.hap.Characteristic.CarbonMonoxideDetected.CO_LEVELS_ABNORMAL
+          : this.hap.Characteristic.CarbonMonoxideDetected.CO_LEVELS_NORMAL,
+      );
+    }
 
     if (deviceData.co_status === true && this.deviceData.co_status === false) {
       this?.log?.warn?.('Abnormal carbon monoxide levels detected in "%s"', deviceData.description);
@@ -513,7 +541,7 @@ const PROTECT_FIELD_MAP = {
     required: true,
     google: {
       fields: ['safety_alarm_smoke'],
-      translate: ({ raw }) => raw?.value?.safety_alarm_smoke?.alarmState === 'ALARM_STATE_ALARM',
+      translate: ({ raw }) => protobufAlarmState(raw?.value?.safety_alarm_smoke),
     },
     prefer: 'googlehome',
     googlehome: {
@@ -529,7 +557,7 @@ const PROTECT_FIELD_MAP = {
     required: true,
     google: {
       fields: ['safety_alarm_co'],
-      translate: ({ raw }) => raw?.value?.safety_alarm_co?.alarmState === 'ALARM_STATE_ALARM',
+      translate: ({ raw }) => protobufAlarmState(raw?.value?.safety_alarm_co),
     },
     prefer: 'googlehome',
     googlehome: {
@@ -790,6 +818,13 @@ export function processRawData(log, rawData, config, deviceType = undefined, cha
       // An explicit absence clears a previous percentage when HomeKit merges
       // updates; undefined would retain the old value after a source change.
       mappedResult.data.battery_level ??= null;
+      // An included alarm trait without a recognised state is explicitly unknown.
+      // Undefined would let HomeKit merges silently keep the previous state.
+      for (let field of ['smoke_status', 'co_status']) {
+        if (Object.hasOwn(mappedResult.data, field) === true && mappedResult.data[field] === undefined) {
+          mappedResult.data[field] = null;
+        }
+      }
 
       // If we have all required fields, build the full protect device data object
       if (mappedResult?.hasRequired === true) {

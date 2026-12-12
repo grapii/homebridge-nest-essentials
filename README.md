@@ -4,7 +4,7 @@
 
 > **Development preview — unpublished alpha. Do not use in production or rely on this build for safety monitoring.**
 >
-> Live authentication and physical device acceptance remain unverified. Home permissions have been tested with fabricated data only. After restart, stale Nest Protect data can appear normal before a fresh smoke or carbon monoxide reading arrives. Use fabricated data only.
+> Live authentication and physical device acceptance remain unverified. Home permissions have been tested with fabricated data only. After restart, Nest Protect smoke and carbon monoxide sensors show as faulted until fresh state arrives. This fail-safe behaviour has been tested with fabricated data only and is not a substitute for the Protect's own alarms. Use fabricated data only.
 
 The default branch `main` preserves upstream beta.16 and its release workflows. Use [develop](CONTRIBUTING.md#development-setup) for this preview. GitHub Issues is disabled for the fork.
 

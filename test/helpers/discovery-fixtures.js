@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for explicit Protect alarm states.
 // Shared complete cloud fixtures for discovery, mapper contracts and configuration precedence.
 import { DATA_SOURCE, DEVICE_TYPE } from '../../src/consts.js';
 
@@ -73,8 +74,8 @@ export let fixtures = [
     value: {
       ...common,
       device_info: { ...common.device_info, typeName: 'nest.resource.NestProtect2BatteryPoweredResource' },
-      safety_alarm_smoke: {},
-      safety_alarm_co: {},
+      safety_alarm_smoke: { alarmState: 'ALARM_STATE_IDLE' },
+      safety_alarm_co: { alarmState: 'ALARM_STATE_IDLE' },
       legacy_protect_device_settings: { replaceByDate: { seconds: '2000000000' } },
     },
   },

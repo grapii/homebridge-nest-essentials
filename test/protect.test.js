@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for explicit unknown Protect alarm states.
 // Map verified HomeGraph Protect fields without inventing unknown alarm/test states.
 import { getResourceKey } from '../src/utils.js';
 import assert from 'node:assert/strict';
@@ -69,12 +70,12 @@ for (let [code, name, battery] of [
 for (let [sensor, state, expected] of [
   [0, 'smoke detected', true],
   [0, 'high', true],
-  [0, 'unknown', undefined],
+  [0, 'unknown', null],
   [1, 'carbon monoxide detected', true],
   [1, 'high', true],
   [1, 'medium', false],
   [1, 'low', false],
-  [1, 'unknown', undefined],
+  [1, 'unknown', null],
 ]) {
   test('HomeGraph Protect alarm ' + sensor + '/' + state, () => {
     let raw = protectHomeGraphFixture();
@@ -82,7 +83,7 @@ for (let [sensor, state, expected] of [
     protectSensorProperty(raw, sensor, 'alarmSilenceState', 'SILENCED');
     let result = map(raw);
     assert.equal(result.data[sensor === 0 ? 'smoke_status' : 'co_status'], expected);
-    assert.equal(result.full, expected !== undefined);
+    assert.equal(result.full, expected !== null);
     assert.equal(result.data.hushed_state, true, 'Silencing must not clear a detected alarm');
   });
 }
