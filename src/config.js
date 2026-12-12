@@ -1,4 +1,4 @@
-// Modified by the Nest Essentials fork for explicit home permissions.
+// Modified by the Nest Essentials fork for explicit home permissions and the optional battery percentage default.
 // Configuration Processor
 // Part of homebridge-nest-accfactory
 //
@@ -63,6 +63,7 @@ function processConfig(config, log) {
   options.exclude = config.options?.exclude === true; // Default to false if not explicitly set to true
   options.logMotionEvents = config.options?.logMotionEvents !== false; // Default to true if not explicitly set to false
   options.logThermostatEvents = config.options?.logThermostatEvents === true; // Routine thermostat events are opt-in
+  options.batteryLevel = config.options?.batteryLevel === true; // Optional battery percentage is hidden unless enabled
 
   // Verbose Logging. Independent of Homebridge debug mode.
   options.debug = config.options?.debug === true;

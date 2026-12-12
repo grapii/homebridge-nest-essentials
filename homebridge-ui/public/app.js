@@ -1,5 +1,6 @@
 // Nest Essentials settings UI
-// Derived from homebridge-nest-accfactory. Modified by the Nest Essentials fork for identity, help links and home permissions.
+// Derived from homebridge-nest-accfactory. Modified by the Nest Essentials fork for identity, help links,
+// home permissions and the battery percentage override.
 //
 // startSettings() owns the configuration draft, editors and rendering. Its account
 // session owns verification, discovery and acceptance of asynchronous replies;
@@ -1781,7 +1782,7 @@ export async function startSettings(homebridge, document) {
         camera === true
           ? ['motionCooldown', 'maxStreams', 'logMotionEvents', 'ffmpegDebug', 'ffmpegHWAccel', 'ffmpegTranscode']
           : identity?.type === DEVICE_TYPE.THERMOSTAT
-            ? ['humiditySensor', 'fanDuration', 'logThermostatEvents']
+            ? ['batteryLevel', 'humiditySensor', 'fanDuration', 'logThermostatEvents']
             : identity?.type === DEVICE_TYPE.HEATLINK
               ? ['hotwaterBoostTime', 'hotwaterMinTemp', 'hotwaterMaxTemp', 'logHotWaterEvents']
               : identity?.type === DEVICE_TYPE.PROTECT && identity.model?.endsWith(', wired)') === true
@@ -1795,6 +1796,7 @@ export async function startSettings(homebridge, document) {
         const labels = {
           motionCooldown: 'Motion cooldown',
           doorbellCooldown: 'Doorbell cooldown',
+          batteryLevel: 'Battery percentage',
           humiditySensor: 'Humidity sensor',
           fanDuration: 'Fan duration',
           logMotionEvents: 'Motion event logging',

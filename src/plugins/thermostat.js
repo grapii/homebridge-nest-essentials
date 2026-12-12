@@ -1,4 +1,6 @@
 // Nest Thermostat - HomeKit integration
+// Modified by the Nest Essentials fork for supported mode publication, target read-back,
+// valid humidity and battery readings, and optional battery percentage.
 // Part of homebridge-nest-accfactory
 //
 // Maps thermostat state and capabilities to HomeKit heating/cooling, fan and
@@ -64,7 +66,7 @@ const THERMOSTAT_MODELS = [
 
 export default class NestThermostat extends HomeKitDevice {
   static TYPE = DEVICE_TYPE.THERMOSTAT;
-  static VERSION = '2026.12.10'; // Code version
+  static VERSION = '2026.12.12'; // Code version
 
   thermostatService = undefined;
   batteryService = undefined;
@@ -72,6 +74,7 @@ export default class NestThermostat extends HomeKitDevice {
   fanService = undefined; // Fan control
   humidifierDehumidifierService = undefined; // humidifier & dehumidifier control
   #external = {}; // External module functions
+  #unsupportedMode = undefined; // Last unsupported reported mode, logged once
 
   // Class functions
   async onAdd() {
@@ -143,11 +146,7 @@ export default class NestThermostat extends HomeKitDevice {
       },
     });
 
-    this.addCharacteristic(this.thermostatService, this.hap.Characteristic.CurrentRelativeHumidity, {
-      onGet: () => {
-        return Number.isFinite(Number(this.deviceData.current_humidity)) === true ? Number(this.deviceData.current_humidity) : null;
-      },
-    });
+    // Humidity appears only with a valid supported reading (see #syncHumidity).
 
     this.addCharacteristic(this.thermostatService, this.hap.Characteristic.TemperatureDisplayUnits, {
       onSet: async (value) => {
@@ -266,6 +265,7 @@ export default class NestThermostat extends HomeKitDevice {
     // Setup battery service if not already present on the accessory
     this.batteryService = this.addService(this.hap.Service.Battery, '', 1, { hidden: true });
     this.thermostatService.addLinkedService(this.batteryService);
+    this.#syncBatteryLevel();
 
     // Setup fan service if supported by the thermostat and not already present on the accessory
     if (this.deviceData?.has_fan === true) {
@@ -293,25 +293,8 @@ export default class NestThermostat extends HomeKitDevice {
       this.humidifierDehumidifierService = undefined;
     }
 
-    // Setup humidity service if configured to be separate and not already present on the accessory
-    if (this.deviceData?.humiditySensor === true) {
-      this.humidityService = this.addService(this.hap.Service.HumiditySensor, '', 1);
-      this.thermostatService.addLinkedService(this.humidityService);
-
-      this.addCharacteristic(this.humidityService, this.hap.Characteristic.CurrentRelativeHumidity, {
-        onGet: () => {
-          return Number.isFinite(Number(this.deviceData.current_humidity)) === true ? Number(this.deviceData.current_humidity) : null;
-        },
-      });
-    }
-    if (this.deviceData?.humiditySensor === false) {
-      // No longer have a separate humidity sensor configure and service present, so removed it
-      this.humidityService = this.accessory.getService(this.hap.Service.HumiditySensor);
-      if (this.humidityService !== undefined) {
-        this.removeService(this.humidityService);
-      }
-      this.humidityService = undefined;
-    }
+    // Setup thermostat and separate humidity readings only when supported and configured
+    this.#syncHumidity();
 
     // Eco control via custom characteristic
     this.addCharacteristic(
@@ -435,9 +418,12 @@ export default class NestThermostat extends HomeKitDevice {
       (deviceData.active_rcs_sensor ?? '') === '',
     );
 
-    // Update battery status
+    // Update battery status. Percentage is optional; the low-battery warning is always kept.
+    this.#syncBatteryLevel(deviceData);
     if (deviceData.battery_level !== undefined) {
-      this.batteryService.updateCharacteristic(this.hap.Characteristic.BatteryLevel, deviceData.battery_level);
+      if (this.batteryService.testCharacteristic(this.hap.Characteristic.BatteryLevel) === true) {
+        this.batteryService.updateCharacteristic(this.hap.Characteristic.BatteryLevel, deviceData.battery_level);
+      }
       this.batteryService.updateCharacteristic(
         this.hap.Characteristic.StatusLowBattery,
         deviceData.battery_level > LOW_BATTERY_LEVEL
@@ -452,15 +438,8 @@ export default class NestThermostat extends HomeKitDevice {
       );
     }
 
-    // Update separate humidity sensor if configured to do so
-    if (this.humidityService !== undefined && deviceData.current_humidity !== undefined) {
-      this.humidityService.updateCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity, deviceData.current_humidity);
-    }
-
-    // Update humidity on thermostat
-    if (deviceData.current_humidity !== undefined) {
-      this.thermostatService.updateCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity, deviceData.current_humidity);
-    }
+    // Add, update or remove humidity readings to match the latest supported value
+    this.#syncHumidity(deviceData);
 
     // Update eco mode custom characteristic
     this.thermostatService.updateCharacteristic(
@@ -554,38 +533,22 @@ export default class NestThermostat extends HomeKitDevice {
     }
 
     if (deviceData.can_cool !== this.deviceData.can_cool || deviceData.can_heat !== this.deviceData.can_heat) {
-      // Heating and/cooling setup has changed on thermostat
-
-      // Limit prop ranges
-      if (deviceData.can_cool === false && deviceData.can_heat === true) {
-        // Can heat only, so set values allowed for mode off/heat
-        this.thermostatService.getCharacteristic(this.hap.Characteristic.TargetHeatingCoolingState).setProps({
-          validValues: [this.hap.Characteristic.TargetHeatingCoolingState.OFF, this.hap.Characteristic.TargetHeatingCoolingState.HEAT],
-        });
+      // Heating and/or cooling setup has changed on thermostat. Limit modes to the
+      // supported set, moving an unsupported published mode to Off before narrowing.
+      let validValues = [
+        this.hap.Characteristic.TargetHeatingCoolingState.OFF,
+        ...(deviceData.can_heat === true ? [this.hap.Characteristic.TargetHeatingCoolingState.HEAT] : []),
+        ...(deviceData.can_cool === true ? [this.hap.Characteristic.TargetHeatingCoolingState.COOL] : []),
+        ...(deviceData.can_heat === true && deviceData.can_cool === true ? [this.hap.Characteristic.TargetHeatingCoolingState.AUTO] : []),
+      ];
+      let targetMode = this.thermostatService.getCharacteristic(this.hap.Characteristic.TargetHeatingCoolingState);
+      if (validValues.includes(targetMode.value) !== true) {
+        this.thermostatService.updateCharacteristic(
+          this.hap.Characteristic.TargetHeatingCoolingState,
+          this.hap.Characteristic.TargetHeatingCoolingState.OFF,
+        );
       }
-      if (deviceData.can_cool === true && deviceData.can_heat === false) {
-        // Can cool only
-        this.thermostatService.getCharacteristic(this.hap.Characteristic.TargetHeatingCoolingState).setProps({
-          validValues: [this.hap.Characteristic.TargetHeatingCoolingState.OFF, this.hap.Characteristic.TargetHeatingCoolingState.COOL],
-        });
-      }
-      if (deviceData.can_cool === true && deviceData.can_heat === true) {
-        // heat and cool
-        this.thermostatService.getCharacteristic(this.hap.Characteristic.TargetHeatingCoolingState).setProps({
-          validValues: [
-            this.hap.Characteristic.TargetHeatingCoolingState.OFF,
-            this.hap.Characteristic.TargetHeatingCoolingState.HEAT,
-            this.hap.Characteristic.TargetHeatingCoolingState.COOL,
-            this.hap.Characteristic.TargetHeatingCoolingState.AUTO,
-          ],
-        });
-      }
-      if (deviceData.can_cool === false && deviceData.can_heat === false) {
-        // only off mode
-        this.thermostatService.getCharacteristic(this.hap.Characteristic.TargetHeatingCoolingState).setProps({
-          validValues: [this.hap.Characteristic.TargetHeatingCoolingState.OFF],
-        });
-      }
+      targetMode.setProps({ validValues });
 
       this?.log?.info?.('Heating/cooling setup on thermostat on "%s" has changed', deviceData.description);
     }
@@ -683,6 +646,25 @@ export default class NestThermostat extends HomeKitDevice {
       );
       historyEntry.target = { low: 0, high: 0 };
     }
+
+    // A reported mode the equipment cannot run is published as Off, matching
+    // getMode(), so HomeKit never retains a mode outside its valid values.
+    let supportedMode =
+      hvacMode === 'OFF' ||
+      (deviceData.can_heat === true && ['HEAT', 'ECOHEAT'].includes(hvacMode) === true) ||
+      (deviceData.can_cool === true && ['COOL', 'ECOCOOL'].includes(hvacMode) === true) ||
+      (deviceData.can_heat === true && deviceData.can_cool === true && ['RANGE', 'ECORANGE'].includes(hvacMode) === true);
+    if (supportedMode !== true) {
+      this.thermostatService.updateCharacteristic(
+        this.hap.Characteristic.TargetHeatingCoolingState,
+        this.hap.Characteristic.TargetHeatingCoolingState.OFF,
+      );
+      historyEntry.target = { low: 0, high: 0 };
+      if (this.#unsupportedMode !== hvacMode) {
+        this?.log?.debug?.('Thermostat "%s" reported unsupported mode "%s"; showing Off', deviceData.description, hvacMode);
+      }
+    }
+    this.#unsupportedMode = supportedMode === true ? undefined : hvacMode;
 
     // Await external controls in order; HomeKitDevice already serializes updates for this thermostat.
     if (hvacState === 'HEATING') {
@@ -1074,27 +1056,24 @@ export default class NestThermostat extends HomeKitDevice {
     // Strip ECO prefix from Nest eco modes (ECOHEAT, ECOCOOL, ECORANGE)
     mode = mode.replace(/^ECO/, '');
 
-    if (mode === 'HEAT') {
+    // A reported mode the equipment cannot run is shown as Off rather than an
+    // unsupported HomeKit value; fresh state with a supported mode replaces it.
+    if (mode === 'HEAT' && this.deviceData.can_heat !== false) {
       // Heating mode
       currentMode = this.hap.Characteristic.TargetHeatingCoolingState.HEAT;
     }
 
-    if (mode === 'COOL') {
+    if (mode === 'COOL' && this.deviceData.can_cool !== false) {
       // Cooling mode
       currentMode = this.hap.Characteristic.TargetHeatingCoolingState.COOL;
     }
 
-    if (mode === 'RANGE') {
+    if (mode === 'RANGE' && this.deviceData.can_heat !== false && this.deviceData.can_cool !== false) {
       // Nest "range" mode means both heating and cooling thresholds are active
       currentMode = this.hap.Characteristic.TargetHeatingCoolingState.AUTO;
     }
 
-    if (mode === 'OFF' || (this.deviceData.can_cool === false && this.deviceData.can_heat === false)) {
-      // Thermostat is turned off or does not support heating/cooling
-      currentMode = this.hap.Characteristic.TargetHeatingCoolingState.OFF;
-    }
-
-    return currentMode;
+    return currentMode ?? this.hap.Characteristic.TargetHeatingCoolingState.OFF;
   }
 
   async setTemperature(characteristic, temperature) {
@@ -1189,11 +1168,23 @@ export default class NestThermostat extends HomeKitDevice {
       return null;
     }
 
+    // A single-target write in Heat or Cool commits the mode-specific key, so read
+    // that key first; otherwise an accepted target reads back as its old value.
+    let mode = this.getMode();
+    let single =
+      mode === this.hap.Characteristic.TargetHeatingCoolingState.HEAT
+        ? this.deviceData.target_temperature_low
+        : mode === this.hap.Characteristic.TargetHeatingCoolingState.COOL
+          ? this.deviceData.target_temperature_high
+          : undefined;
     let currentTemperature = {
       // HomeKit TargetTemperature is used in HEAT or COOL modes.
       // If not present, fallback to either threshold temperature.
       [this.hap.Characteristic.TargetTemperature.UUID]:
-        this.deviceData.target_temperature ?? this.deviceData.target_temperature_low ?? this.deviceData.target_temperature_high,
+        single ??
+        this.deviceData.target_temperature ??
+        this.deviceData.target_temperature_low ??
+        this.deviceData.target_temperature_high,
 
       // Heating threshold used in AUTO/RANGE mode.
       // Fallback to target_temperature if Nest did not provide a low value.
@@ -1325,6 +1316,53 @@ export default class NestThermostat extends HomeKitDevice {
       this.humidifierDehumidifierService.updateCharacteristic(this.hap.Characteristic.RelativeHumidityDehumidifierThreshold, value);
 
       this?.log?.info?.('Set dehumidifier target humidity on thermostat "%s" to "%s%%"', this.deviceData.description, Math.round(value));
+    }
+  }
+
+  #syncBatteryLevel(deviceData = this.deviceData) {
+    // Battery percentage is optional in HAP and hidden unless enabled. StatusLowBattery stays required.
+    if (deviceData?.batteryLevel === true) {
+      if (this.batteryService.testCharacteristic(this.hap.Characteristic.BatteryLevel) !== true) {
+        this.addCharacteristic(this.batteryService, this.hap.Characteristic.BatteryLevel, {
+          initialValue: Number.isFinite(deviceData.battery_level) === true ? deviceData.battery_level : undefined,
+        });
+      }
+    } else if (this.batteryService.testCharacteristic(this.hap.Characteristic.BatteryLevel) === true) {
+      this.removeCharacteristic(this.batteryService, this.hap.Characteristic.BatteryLevel);
+    }
+  }
+
+  #syncHumidity(deviceData = this.deviceData) {
+    // Invalid or missing readings remove humidity instead of publishing null or a stale value.
+    let humidity = Number(deviceData?.current_humidity);
+    let valid = deviceData?.current_humidity !== undefined && deviceData?.current_humidity !== null &&
+      Number.isFinite(humidity) === true && humidity >= 0 && humidity <= 100;
+    let onGet = () => {
+      let value = Number(this.deviceData?.current_humidity);
+      return Number.isFinite(value) === true && value >= 0 && value <= 100 ? value : null;
+    };
+
+    if (valid === true) {
+      if (this.thermostatService.testCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity) !== true) {
+        this.addCharacteristic(this.thermostatService, this.hap.Characteristic.CurrentRelativeHumidity, { onGet, initialValue: humidity });
+      }
+      this.thermostatService.updateCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity, humidity);
+    } else if (this.thermostatService.testCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity) === true) {
+      this.removeCharacteristic(this.thermostatService, this.hap.Characteristic.CurrentRelativeHumidity);
+    }
+
+    // The separate sensor needs both the option and a supported reading.
+    this.humidityService ??= this.accessory.getService(this.hap.Service.HumiditySensor);
+    if (deviceData?.humiditySensor === true && valid === true) {
+      if (this.humidityService === undefined) {
+        this.humidityService = this.addService(this.hap.Service.HumiditySensor, '', 1);
+        this.thermostatService.addLinkedService(this.humidityService);
+        this.addCharacteristic(this.humidityService, this.hap.Characteristic.CurrentRelativeHumidity, { onGet, initialValue: humidity });
+      }
+      this.humidityService.updateCharacteristic(this.hap.Characteristic.CurrentRelativeHumidity, humidity);
+    } else if (this.humidityService !== undefined) {
+      this.removeService(this.humidityService);
+      this.humidityService = undefined;
     }
   }
 
@@ -1706,10 +1744,12 @@ const THERMOSTAT_FIELD_MAP = {
   current_humidity: {
     google: {
       fields: ['current_humidity'],
-      translate: ({ raw }) =>
-        Number.isFinite(Number(raw?.value?.current_humidity?.humidityValue?.humidity?.value)) === true
-          ? Number(raw.value.current_humidity.humidityValue.humidity.value)
-          : undefined,
+      // Relative humidity outside 0-100% is invalid and stays unknown, as for HomeGraph.
+      translate: ({ raw }) => {
+        let humidity = raw?.value?.current_humidity?.humidityValue?.humidity?.value;
+        return humidity !== null && humidity !== undefined && Number.isFinite(Number(humidity)) === true &&
+          Number(humidity) >= 0 && Number(humidity) <= 100 ? Number(humidity) : undefined;
+      },
     },
     prefer: 'googlehome',
     googlehome: {
@@ -1790,7 +1830,8 @@ const THERMOSTAT_FIELD_MAP = {
             ? Number(raw.value.battery_voltage.batteryValue.batteryVoltage.value)
             : undefined;
 
-        if (voltage === undefined) {
+        // A zero or negative voltage is not a reading; never report it as an empty battery.
+        if (voltage === undefined || voltage <= 0) {
           return undefined;
         }
 
@@ -2737,6 +2778,9 @@ export function processRawData(log, rawData, config, deviceType = undefined, cha
 
         tempDevice.eveHistory = eveHistory;
         tempDevice.humiditySensor = deviceOptions?.humiditySensor === true;
+        // Optional battery percentage is hidden unless enabled globally or for this device.
+        tempDevice.batteryLevel =
+          deviceOptions?.batteryLevel !== undefined ? deviceOptions.batteryLevel === true : config?.options?.batteryLevel === true;
         tempDevice.logThermostatEvents =
           deviceOptions?.logThermostatEvents !== undefined
             ? deviceOptions.logThermostatEvents === true

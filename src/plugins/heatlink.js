@@ -1,4 +1,5 @@
 // Nest HeatLink - HomeKit integration
+// Modified by the Nest Essentials fork for unambiguous parent association and distinct Heat Link identity.
 // Part of homebridge-nest-accfactory
 //
 // Exposes verified Heat Link hot-water temperature and boost controls through
@@ -50,7 +51,7 @@ const HEATLINK_MODELS = [
 
 export default class NestHeatlink extends HomeKitDevice {
   static TYPE = DEVICE_TYPE.HEATLINK;
-  static VERSION = '2026.12.10'; // Code version
+  static VERSION = '2026.12.12'; // Code version
 
   thermostatService = undefined; // Hotwater temperature control
   switchService = undefined; // Hotwater heating boost control
@@ -705,7 +706,16 @@ export function processRawData(log, rawData, config, deviceType = undefined, cha
         context: createMappingContext(rawData, object_key),
         fields: new Set(),
         changed: changedData instanceof Map !== true,
+        parents: new Map(),
       };
+      // One physical Heat Link has one parent. The same serial under different
+      // parents from one source is ambiguous, so neither association is used.
+      let sourceKey = homegraph === true ? 'googlehome' : 'google';
+      let parentKey = homegraph === true ? (parentId ?? object_key) : object_key;
+      if (candidate.parents.has(sourceKey) === true && candidate.parents.get(sourceKey) !== parentKey) {
+        candidate.ambiguous = true;
+      }
+      candidate.parents.set(sourceKey, parentKey);
       candidate.identity = homegraph === true ? { ...candidate.identity, ...identity } : { ...identity, ...candidate.identity };
       candidate.context.sources[homegraph === true ? 'googlehome' : 'google'] = normaliseSourceContext(
         homegraph === true ? 'googlehome' : 'google',
@@ -729,6 +739,10 @@ export function processRawData(log, rawData, config, deviceType = undefined, cha
   // and one-source deltas. Unknown HomeGraph capabilities keep new devices partial.
   for (let [serialNumber, candidate] of contexts) {
     if (candidate.changed !== true) {
+      continue;
+    }
+    if (candidate.ambiguous === true) {
+      log?.debug?.('Heat Link "%s" is reported by more than one thermostat and will not be associated', serialNumber);
       continue;
     }
     try {
@@ -835,5 +849,9 @@ export function identifyDevice(rawData, objectKey, deviceType = DEVICE_TYPE.HEAT
     typeof raw.value.structureId === 'string' ? getResourceKey(raw.connection, raw.source, raw.value.structureId, 'STRUCTURE') : undefined;
   let context = createMappingContext(rawData, objectKey, { [source]: raw }, { homeUUID });
   context.sources[source].identity = heatLinkIdentity;
-  return buildDeviceIdentity(HEATLINK_FIELD_MAP, context, deviceType);
+  let identity = buildDeviceIdentity(HEATLINK_FIELD_MAP, context, deviceType);
+  // A Heat Link reporting its parent's serial would share the thermostat's accessory identity.
+  return identity !== undefined && parentSerial !== undefined && identity.serialNumber?.toUpperCase?.() === parentSerial
+    ? undefined
+    : identity;
 }

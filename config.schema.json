@@ -4,7 +4,7 @@
   "singular": true,
   "customUi": true,
   "schema": {
-    "description": "Modified by the Nest Essentials fork for platform identity, account guidance and explicit home permissions.",
+    "description": "Modified by the Nest Essentials fork for platform identity, account guidance, explicit home permissions and the battery percentage setting.",
     "type": "object",
     "properties": {
       "name": {
@@ -150,6 +150,11 @@
             "type": "boolean",
             "default": false
           },
+          "batteryLevel": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show battery percentage in Apple Home. Low battery warnings are always shown. Applies to all supported devices unless overridden"
+          },
           "maxStreams": {
             "type": "integer",
             "default": 2,
@@ -236,6 +241,10 @@
             "hotwaterMinTemp": {
               "type": "string",
               "description": "Lowest hot-water temperature selectable in Apple Home, in °C"
+            },
+            "batteryLevel": {
+              "type": "boolean",
+              "description": "Show this device's battery percentage in Apple Home. Low battery warnings are always shown"
             },
             "humiditySensor": {
               "type": "boolean",
@@ -440,6 +449,10 @@
         {
           "key": "options.eveHistory",
           "title": "Device history"
+        },
+        {
+          "key": "options.batteryLevel",
+          "title": "Battery percentage"
         },
         {
           "type": "fieldset",

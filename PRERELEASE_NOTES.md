@@ -4,6 +4,8 @@
 
 ## [0.1.0-alpha.1]
 
+- Thermostats now show only modes their equipment supports. A reported mode the equipment cannot run shows as Off until a supported mode is reported. A target accepted from Apple Home reads back immediately. Humidity appears only with a valid reading, and the separate humidity sensor waits for one. Invalid humidity and battery readings are ignored. Battery percentage is hidden by default, with a new Battery percentage setting; low battery warnings are always shown. A Heat Link reported by more than one thermostat, or under its thermostat's serial number, is no longer associated. Existing accessories lose the humidity and battery percentage readings where these no longer apply. Verified with offline fixtures only, not on hardware.
+
 - Protect alarms now fail safe. Smoke and carbon monoxide clear only when an online Protect reports a recognised clear state. Unknown, unrecognised or missing alarm states keep any raised alarm and report a fault on that sensor alone. Protobuf Heads-Up states now report as detected. After a restart, restored smoke and CO sensors show as faulted until fresh state arrives. Verified with offline fixtures only, not on hardware.
 
 - Homes now start disabled. Enable each uniquely named home explicitly before using its devices. Device preferences and manual entries cannot bypass the home rule. Revoking permission retires affected routes and accessories. If no home is enabled, startup removes restored accessories belonging to this platform.
