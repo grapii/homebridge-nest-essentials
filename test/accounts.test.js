@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Tasks 008A and 008B offline authentication regression tests.
 // Test account lifecycle through public APIs with isolated HTTP responses and mocked timers.
 import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
@@ -7,6 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { URL } from 'node:url';
 import test from 'node:test';
 import { ACCOUNT_TYPE, DATA_SOURCE, PROTOBUF_RESOURCES } from '../src/consts.js';
+import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
 import { stageAccount } from '../homebridge-ui/public/accounts.js';
 
 let networkModule =
@@ -23,7 +25,7 @@ let grpcModule =
     'export const grpcRuntime = { observations: [], transports: [] };' +
       'export default class Transport { static STATUS = { UNAUTHENTICATED: 16 };' +
       'constructor(options) { this.options = options; grpcRuntime.transports.push(this); }' +
-      'observe(...args) { grpcRuntime.observations.push(args); return new Promise(() => {}); }' +
+      'observe(...args) { grpcRuntime.observations.push(args); return new Promise(resolve => { this.finish = resolve; }); }' +
       'release() { this.released = true; } }',
   );
 let { grpcRuntime } = await import(grpcModule);
@@ -405,7 +407,7 @@ for (let fieldTest of [false, true]) {
   });
 }
 
-test('Accounts validates partial account records and logs only explicitly excluded accounts', (context) => {
+test('Accounts warns for excluded and invalid named accounts while ignoring blank rows', (context) => {
   let warnings = [];
   let { manager } = setup(
     context,
@@ -425,7 +427,8 @@ test('Accounts validates partial account records and logs only explicitly exclud
   assert.equal(connection.name, 'Google');
   assert.equal(connection.issueToken, 'https://accounts.google.com/token');
   assert.equal(connection.cookie, 'cookie');
-  assert.equal(warnings.length, 1);
+  assert.equal(warnings.length, 4);
+  assert.deepEqual(warnings.slice(1), Array(3).fill(['Skipping invalid account. Check sign-in credentials and any configured Device ID.']));
   assert.equal(warnings[0][1], account.name);
 });
 
@@ -488,7 +491,8 @@ for (let failure of [new Error('Fixture callback failure'), 'Fixture non-error c
     assert.equal(connection.authorised, true);
     assert.equal(connection.token, session.access_token);
     let failureLog = logs.find((entry) => entry[0].startsWith('Authorised account callback failed'));
-    assert.equal(failureLog[2], failure.message ?? String(failure));
+    assert.deepEqual(failureLog, ['Authorised account callback failed for account "%s"', account.name]);
+    assert.equal(inspect(logs).includes(failure.message ?? String(failure)), false);
     await startAndAuthenticate(manager, uuid);
     assert.equal(
       logs.some((entry) => entry[0].startsWith('Performing periodic token refresh')),
@@ -535,7 +539,8 @@ for (let failure of [new Error('Fixture scheduler failure'), 'Fixture non-error 
     });
     connection.session.start();
     await setImmediate();
-    assert.equal(logs[0][2], failure.message ?? String(failure));
+    assert.deepEqual(logs[0], ['Unexpected account lifecycle error for "%s"', account.name]);
+    assert.equal(inspect(logs).includes(failure.message ?? String(failure)), false);
     assert.equal(connection.retryDelay, 30000);
     context.mock.timers.tick(14999);
     await setImmediate();
@@ -1404,7 +1409,7 @@ for (let expiresIn of [undefined, 'invalid', 0, 60]) {
       response(url.endsWith('/issue_jwt') === true ? { jwt: 'fixture-jwt' } : { token: 'fixture-oauth', expiresIn }),
     );
     assert.equal(await connection.session.connect(), true);
-    assert.equal(connection.refreshDelay, expiresIn === 60 ? 60000 : 3300000);
+    assert.equal(connection.refreshDelay, expiresIn === 60 ? 30000 : 3300000);
   });
 }
 
@@ -1515,4 +1520,434 @@ test('Protobuf camera ID queries use their owning account HomeGraph client', asy
     pending.resolve(ids);
     assert.equal(await previous, undefined, 'a removed source cannot receive a late identity result');
   }
+});
+
+// Task 008A. Keep the actual HTTP error conversion between synthetic Fetch and AccountSession.
+const observeAccount = { ...homeAccount, useHomeGraph: false };
+function exchangeFixture(t, reply, options = {}) {
+  const logs = [];
+  const log = Object.fromEntries(
+    ['info', 'success', 'error', 'warn', 'debug'].map((level) => [level, (...args) => logs.push([level, ...args])]),
+  );
+  const flow = setup(t, [observeAccount], { log, ...options });
+  const fetch = t.mock.fn(reply);
+  t.mock.method(network, 'request', (method, url, settings, body) => fetchWrapper(method, url, settings, body, { fetch }));
+  return { ...flow, logs, fetch };
+}
+
+const exchangeSuccess = (url) =>
+  Response.json(url.endsWith('/issue_jwt') ? { jwt: 'fixture-jwt' } : { token: 'fixture-oauth', expiresIn: 3600 });
+
+for (const status of [200, 400, 401, 403]) {
+  test('008A permanent rejection stops exchanges after HTTP ' + status, async (t) => {
+    const { connection, fetch, logs } = exchangeFixture(t, () =>
+      Response.json({ error: 'invalid_grant', detail: 'private-detail' }, { status }),
+    );
+    assert.equal(await connection.session.connect(), false);
+    t.mock.timers.tick(15000);
+    await setImmediate();
+    assert.equal(inspect(logs, { depth: null }).includes('private-detail'), false);
+    assert.deepEqual([connection.allowRetry, fetch.mock.callCount()], [false, 1]);
+  });
+}
+
+for (const failure of [429, 503, 'ENOTFOUND', 'ECONNRESET', 'CERT_HAS_EXPIRED']) {
+  test('008A interrupted HTTPS exchange recovers once after ' + failure, async (t) => {
+    let first = true;
+    const { connection, fetch, logs } = exchangeFixture(t, (url) => {
+      if (!first) {
+        return exchangeSuccess(url);
+      }
+      first = false;
+      if (typeof failure === 'number') {
+        return Response.json({ detail: 'private-detail' }, { status: failure });
+      }
+      throw new TypeError('private-detail', { cause: Object.assign(new Error('private-detail'), { code: failure }) });
+    });
+    assert.equal(await connection.session.connect(), false);
+    assert.equal(connection.authorised, false);
+    t.mock.timers.tick(14999);
+    await setImmediate();
+    assert.equal(fetch.mock.callCount(), 1);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.equal(connection.authorised, true);
+    assert.equal(fetch.mock.callCount(), 3);
+    for (const {
+      arguments: [url, options],
+    } of fetch.mock.calls) {
+      assert.equal(new URL(url).protocol, 'https:');
+      assert.equal(new URL(url).search, '');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.dispatcher, undefined);
+    }
+    assert.equal(inspect(logs, { depth: null }).includes('private-detail'), false);
+  });
+}
+
+for (const status of [401, 503]) {
+  test('008A normal messages explain initial sign-in and next action for HTTP ' + status, async (t) => {
+    const { connection, logs } = exchangeFixture(t, () => Response.json({}, { status }));
+    assert.equal(await connection.session.connect(), false);
+    const messages = logs
+      .filter(([level]) => level !== 'debug')
+      .map(([, message]) => message)
+      .join(' ');
+    assert.deepEqual(
+      {
+        initial: !/refresh failed/i.test(messages),
+        action: status === 401 ? /reconnect|sign in again|re-enter/i.test(messages) : /retry|retrying/i.test(messages),
+      },
+      { initial: true, action: true },
+    );
+  });
+}
+
+test('008A invalid enabled account gets a safe warning alongside a valid account', (t) => {
+  const notices = [];
+  const record = (...args) => notices.push(args);
+  const { manager } = setup(t, [observeAccount, { ...observeAccount, deviceId: 'private-invalid' }], {
+    log: { warn: record, error: record },
+  });
+  assert.equal(manager.size, 1);
+  assert.equal(inspect(notices).includes('private-invalid'), false);
+  assert.equal(/device.?id|credential|sign.in/i.test(inspect(notices)), true);
+});
+
+test('008A OAuth response with oversized padding cannot initiate a JWT exchange', async (t) => {
+  const { connection, fetch, logs } = exchangeFixture(t, (url) =>
+    url.endsWith('/issue_jwt') ? exchangeSuccess(url) : Response.json({ token: 'fixture-oauth', padding: 'private-detail'.repeat(80000) }),
+  );
+  await connection.session.connect();
+  assert.equal(inspect(logs).includes('private-detail'), false);
+  assert.deepEqual([fetch.mock.callCount(), connection.authorised], [1, false]);
+});
+
+for (const expiresIn of [1, 30, 59, 60, 300, 360, 1800, 3600, 7200]) {
+  test('008A protobuf renewal precedes expiry at ' + expiresIn + ' seconds', async (t) => {
+    const { connection } = exchangeFixture(t, (url) =>
+      url.endsWith('/issue_jwt') ? exchangeSuccess(url) : Response.json({ token: 'fixture-oauth', expiresIn }),
+    );
+    assert.equal(await connection.session.connect(), true);
+    assert.ok(connection.refreshDelay > 0 && connection.refreshDelay < expiresIn * 1000);
+    if (expiresIn >= 360) {
+      assert.equal(connection.refreshDelay, (Math.min(3600, expiresIn) - 300) * 1000);
+    }
+  });
+}
+
+test('008A extreme HomeGraph expiry stays in the supported timer range', async (t) => {
+  const { connection } = setup(t, [homeAccount]);
+  t.mock.method(network, 'request', async () => response({ token: 'fixture-oauth', expiresIn: Number.MAX_SAFE_INTEGER }));
+  assert.equal(await connection.session.connect(), true);
+  assert.ok(connection.refreshDelay > 0 && connection.refreshDelay <= 2147483647);
+});
+
+test('008A a pending authorised callback cannot indefinitely hold login after shutdown', async (t) => {
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const { manager, connection } = exchangeFixture(t, exchangeSuccess, {
+    onAuthorised: () => {
+      entered.resolve();
+      return gate.promise;
+    },
+  });
+  const login = connection.session.connect();
+  await entered.promise;
+  manager.shutdown();
+  t.mock.timers.tick(120000);
+  const settled = await Promise.race([login.then(() => true), setImmediate(false)]);
+  gate.resolve();
+  assert.equal(await login, false);
+  assert.equal(connection.timer, undefined);
+  assert.equal(settled, true);
+});
+
+function observeUpdate(value) {
+  return {
+    traitStates: [
+      { traitId: { resourceId: 'DEVICE_SHARED', traitLabel: 'fixture' }, stateTypes: ['ACCEPTED'], patch: { values: { value } } },
+    ],
+  };
+}
+
+for (const timing of ['before', 'after']) {
+  test('008A Observe rejection ' + timing + ' renewal completion cannot duplicate login or subscriptions', async (t) => {
+    const renewal = Promise.withResolvers();
+    let oauth = 0;
+    const start = grpcRuntime.observations.length;
+    const { manager, uuid, connection, fetch } = exchangeFixture(t, (url) => {
+      if (url.endsWith('/issue_jwt')) {
+        return Response.json({ jwt: 'fixture-jwt-' + oauth });
+      }
+      oauth++;
+      if (oauth === 2) {
+        return renewal.promise;
+      }
+      return exchangeSuccess(url);
+    });
+    await startAndAuthenticate(manager, uuid);
+    const original = transportFor(connection);
+    const old = grpcRuntime.observations[start][4];
+    const listeners = connection.session.listenerCount('authorised');
+    t.mock.timers.tick(connection.refreshDelay);
+    const pending = [connection.session.connect(true), connection.session.connect(true)];
+    await setImmediate();
+    assert.equal(fetch.mock.callCount(), 3);
+    if (timing === 'before') {
+      original.finish({ status: 16 });
+      await setImmediate();
+      assert.equal(connection.authorised, false);
+    }
+    renewal.resolve(Response.json({ token: 'fixture-renewal', expiresIn: 3600 }));
+    assert.deepEqual(await Promise.all(pending), [true, true]);
+    if (timing === 'after') {
+      original.finish({ status: 16 });
+    }
+    await setImmediate();
+    assert.equal(original.released, true);
+    assert.equal(connection.authorised, true);
+    const fresh = grpcRuntime.observations[start + 1][4];
+    await fresh(observeUpdate(2));
+    await old(observeUpdate(1));
+    assert.equal(connection.googleProtobufAPI.resources.get('DEVICE_SHARED').value.fixture.value, 2);
+    t.mock.timers.tick(60000);
+    await setImmediate();
+    assert.equal(fetch.mock.callCount(), 4);
+    assert.equal(grpcRuntime.observations.length, start + 2);
+    assert.equal(connection.session.listenerCount('authorised'), listeners);
+    manager.shutdown();
+    await fresh(observeUpdate(3));
+    assert.equal(connection.googleProtobufAPI.resources.get('DEVICE_SHARED').value.fixture.value, 2);
+    assert.equal(connection.session.listenerCount('authorised'), 0);
+    assert.equal(connection.session.listenerCount('disconnect'), 0);
+    t.mock.timers.tick(3600000);
+    await setImmediate();
+    assert.equal(fetch.mock.callCount(), 4);
+  });
+}
+
+test('008A Observe loss, retry, delivery and shutdown during the next backoff', async (t) => {
+  const start = grpcRuntime.observations.length;
+  const { manager, connection, uuid, fetch } = exchangeFixture(t, exchangeSuccess);
+  await startAndAuthenticate(manager, uuid);
+  const transport = transportFor(connection);
+  transport.finish({ status: 14 });
+  await setImmediate();
+  t.mock.timers.tick(4999);
+  assert.equal(grpcRuntime.observations.length, start + 1);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(grpcRuntime.observations.length, start + 2);
+  await grpcRuntime.observations[start + 1][4](observeUpdate(42));
+  assert.equal(connection.googleProtobufAPI.resources.get('DEVICE_SHARED').value.fixture.value, 42);
+  transport.finish({ status: 14 });
+  await setImmediate();
+  manager.shutdown();
+  t.mock.timers.tick(3600000);
+  await setImmediate();
+  assert.equal(transport.released, true);
+  assert.equal(grpcRuntime.observations.length, start + 2);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+for (const status of [401, 503]) {
+  test('008A failed renewal retires derived credentials after HTTP ' + status, async (t) => {
+    let failed = false;
+    const { connection, manager, uuid } = exchangeFixture(t, (url) => (failed ? Response.json({}, { status }) : exchangeSuccess(url)));
+    await startAndAuthenticate(manager, uuid);
+    const transport = transportFor(connection);
+    assert.ok(connection.token && connection.oauth2 && connection.cameraAuth);
+    failed = true;
+    assert.equal(await connection.session.connect(true), false);
+    assert.equal(connection.authorised, false);
+    assert.equal(transport.released, true);
+    assert.equal(transport.options.getAuthHeader(), '');
+    await assert.rejects(connection.googleProtobufAPI.set('DEVICE_SHARED', { temperature_scale: 'C' }), /authorised/);
+    assert.deepEqual(
+      ['token', 'oauth2', 'cameraAuth'].filter((key) => connection[key] !== undefined),
+      [],
+    );
+  });
+}
+
+test('008A overlapping protobuf IDs stay isolated through failed renewal, a command and recovery', async (t) => {
+  const configured = ['first', 'second'].map((refreshToken) => ({ ...observeAccount, refreshToken, deviceId: undefined }));
+  const { manager } = setup(t, configured);
+  const entries = [...manager.entries()];
+  const [[idA, a], [idB, b]] = entries;
+  const ids = new Map();
+  let rejectA = false;
+  t.mock.method(network, 'request', async (method, url, options, body) => {
+    if (url.endsWith('/issue_jwt')) {
+      return response({ jwt: 'jwt-' + body.google_oauth_access_token });
+    }
+    const owner = options.headers.Authorization.slice(7);
+    ids.set(owner, new URLSearchParams(body.toString()).get('device_id'));
+    if (rejectA && owner === 'first') {
+      throw Object.assign(new Error('offline'), { status: 503 });
+    }
+    return response({ token: 'oauth-' + owner, expiresIn: 3600 });
+  });
+  const callbacks = [];
+  for (const [id, entry] of entries) {
+    owners.set(entry, id);
+    assert.equal(await startAndAuthenticate(manager, id), true);
+    const consume = grpcRuntime.observations.at(-1)[4];
+    callbacks.push(consume);
+    await consume(observeUpdate(id === idA ? 1 : 2));
+  }
+  assert.notEqual(idA, idB);
+  assert.notEqual(a.deviceId, b.deviceId);
+  assert.ok(ids.get('first') === a.deviceId && ids.get('second') === b.deviceId);
+  const original = transportFor(a);
+  const other = transportFor(b);
+  const complete = async () => ({ status: 0, data: [{ traitOperations: [{ progress: 'COMPLETE' }] }] });
+  original.command = t.mock.fn(complete);
+  other.command = t.mock.fn(complete);
+  rejectA = true;
+  assert.equal(await a.session.connect(true), false);
+  await assert.rejects(a.googleProtobufAPI.set('DEVICE_SHARED', { temperature_scale: 'C' }), /authorised/);
+  await b.googleProtobufAPI.set('DEVICE_SHARED', { temperature_scale: 'F' });
+  assert.equal(other.command.mock.callCount(), 1);
+  assert.equal(other.command.mock.calls[0].arguments[3].batchUpdateStateRequest[0].traitRequest.resourceId, 'DEVICE_SHARED');
+  assert.equal(original.command.mock.callCount(), 0);
+  assert.ok(other.options.getAuthHeader() === 'Basic jwt-oauth-second');
+  rejectA = false;
+  t.mock.timers.tick(15000);
+  await setImmediate();
+  assert.ok(transportFor(a).options.getAuthHeader() === 'Basic jwt-oauth-first');
+  assert.equal(transportFor(b), other);
+  await grpcRuntime.observations.at(-1)[4](observeUpdate(3));
+  await callbacks[0](observeUpdate(99));
+  assert.equal(a.googleProtobufAPI.resources.get('DEVICE_SHARED').value.fixture.value, 3);
+  assert.equal(b.googleProtobufAPI.resources.get('DEVICE_SHARED').value.fixture.value, 2);
+});
+
+test('008A simultaneous account outages stay bounded and stop during backoff', async (t) => {
+  const { manager } = setup(t, [observeAccount, { ...observeAccount, refreshToken: 'independent' }]);
+  const requests = t.mock.method(network, 'request', async () => {
+    throw Object.assign(new Error('offline'), { status: 429 });
+  });
+  await Promise.all([...manager.entries()].map(([, entry]) => entry.session.connect()));
+  let count = 2;
+  for (const delay of [15000, 30000, 60000, 60000]) {
+    t.mock.timers.tick(delay - 1);
+    await setImmediate();
+    assert.equal(requests.mock.callCount(), count);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    count += 2;
+    assert.equal(requests.mock.callCount(), count);
+  }
+  manager.shutdown();
+  t.mock.timers.tick(600000);
+  await setImmediate();
+  assert.equal(requests.mock.callCount(), count);
+});
+
+test('008A reconstruction renews an omitted identity without mutating the supplied account', (t) => {
+  const configured = { ...observeAccount, deviceId: undefined };
+  const { connection, manager } = setup(t, [configured]);
+  manager.shutdown();
+  const replacement = Accounts.fromConfig({ accounts: [configured] });
+  t.after(() => replacement.shutdown());
+  const next = replacement.entries().next().value[1];
+  assert.ok(next.deviceId && next.deviceId !== connection.deviceId);
+  assert.equal(configured.deviceId, undefined);
+  assert.equal(connection.session.listenerCount('authorised'), 0);
+});
+
+test('008A authorised callback failures never log private exception text', async (t) => {
+  const { connection, logs } = exchangeFixture(t, exchangeSuccess, {
+    onAuthorised: async () => {
+      throw new Error('private-callback');
+    },
+  });
+  assert.equal(await connection.session.connect(), true);
+  assert.equal(inspect(logs, { depth: null }).includes('private-callback'), false);
+});
+
+test('008A repeated scheduled renewals keep one active Observe and stable session listeners', async (t) => {
+  const { manager, uuid, connection, fetch } = exchangeFixture(t, exchangeSuccess);
+  const start = grpcRuntime.observations.length;
+  const counts = () => ['authorised', 'disconnect'].map((event) => connection.session.listenerCount(event));
+  const initial = counts();
+  await startAndAuthenticate(manager, uuid);
+  for (let cycle = 1; cycle <= 6; cycle++) {
+    const previous = transportFor(connection);
+    t.mock.timers.tick(3300000);
+    await setImmediate();
+    assert.equal(previous.released, true);
+    assert.equal(grpcRuntime.transports.filter((item) => item.options.uuid === uuid && !item.released).length, 1);
+    assert.equal(grpcRuntime.observations.length - start, cycle + 1);
+    assert.equal(fetch.mock.callCount(), (cycle + 1) * 2);
+    assert.deepEqual(counts(), initial);
+  }
+  manager.shutdown();
+  assert.deepEqual(counts(), [0, 0]);
+  assert.equal(transportFor(connection), undefined);
+});
+
+for (const failure of ['malformed OAuth JSON', 'missing OAuth credential', 'invalid JWT']) {
+  test('008A default exchange handles ' + failure + ' without fallback or private logs', async (t) => {
+    const { manager, uuid, connection, logs, fetch } = exchangeFixture(t, (url) => {
+      if (failure === 'malformed OAuth JSON') {
+        return new Response('private-invalid-json');
+      }
+      if (failure === 'missing OAuth credential') {
+        return Response.json({ detail: 'private-missing' });
+      }
+      return url.endsWith('/issue_jwt') ? Response.json({ jwt: 'private-\ninvalid' }) : exchangeSuccess(url);
+    });
+    const graph = t.mock.method(connection.homegraphAPI, 'connect', async () => false);
+    assert.equal(await startAndAuthenticate(manager, uuid), false);
+    assert.equal(graph.mock.callCount(), 0);
+    assert.equal(fetch.mock.callCount(), failure === 'invalid JWT' ? 2 : 1);
+    assert.equal(connection.allowRetry, true);
+    assert.equal(transportFor(connection), undefined);
+    assert.equal(inspect(logs, { depth: null }).includes('private-'), false);
+  });
+}
+
+for (const body of ['private-malformed', '{"error":"temporary","detail":"private-detail"}']) {
+  test('008B unrecognised HTTP 400 retains backoff for ' + (body.startsWith('{') ? 'JSON' : 'text'), async (t) => {
+    const { connection, fetch, logs } = exchangeFixture(t, () => new Response(body, { status: 400 }));
+    assert.equal(await connection.session.connect(), false);
+    assert.equal(connection.allowRetry, true);
+    t.mock.timers.tick(15000);
+    await setImmediate();
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(inspect(logs, { depth: null }).includes('private-'), false);
+  });
+}
+
+test('008B oversized JWT response cannot install a session', async (t) => {
+  const { connection, fetch } = exchangeFixture(t, (url) =>
+    url.endsWith('/issue_jwt') ? Response.json({ jwt: 'fixture-jwt', padding: 'x'.repeat(1024 * 1024) }) : exchangeSuccess(url),
+  );
+  assert.equal(await connection.session.connect(), false);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(connection.token, undefined);
+});
+
+test('008B the authentication deadline releases a stalled notification without duplicate authorisation', async (t) => {
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const { connection } = exchangeFixture(t, exchangeSuccess, {
+    onAuthorised: (uuid, account, { signal }) => {
+      entered.resolve(signal);
+      return gate.promise;
+    },
+  });
+  const authorised = t.mock.fn();
+  connection.session.on('authorised', authorised);
+  const pending = connection.session.connect();
+  const signal = await entered.promise;
+  t.mock.timers.tick(15000);
+  assert.equal(signal.aborted, true);
+  assert.equal(await pending, true);
+  gate.resolve();
+  await setImmediate();
+  assert.equal(authorised.mock.callCount(), 1);
 });

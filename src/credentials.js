@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for authentication and session handling.
 // Account credential validation
 // Part of homebridge-nest-accfactory
 //
@@ -6,7 +7,7 @@
 // Errors contain fixed messages/codes only; validation does not establish that
 // Google or Nest accepts the credential. Request owners still reject redirects.
 //
-// Code version 2026.11.30
+// Code version 2026.12.12
 // Mark Hulskamp
 
 // Define constants
@@ -62,7 +63,7 @@ export function accountCredentials(type, value) {
   // device ID stays absent so AccountSession can generate an account-local ID.
   if (type === ACCOUNT_TYPE.GOOGLE_HOME) {
     if (
-      /^[^\s]{1,8192}$/u.test(credentials.refreshToken) !== true ||
+      /^[!-~]{1,8192}$/u.test(credentials.refreshToken) !== true ||
       (value.deviceId !== undefined &&
         (typeof value.deviceId !== 'string' ||
           /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(value.deviceId.trim()) !== true))

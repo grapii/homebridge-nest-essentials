@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008A offline authentication regression tests.
 // Verify the private push pipeline: account wiring, registration and MCS receiver lifecycle.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -118,6 +119,25 @@ import { DATA_SOURCE } from '../src/consts.js';
     };
     return flow;
   }
+
+  test('008A push certificate failure closes before login and shutdown cancels retry', async (t) => {
+    const logs = [];
+    const flow = setup(t, { log: { debug: (...args) => logs.push(args) } });
+    const pending = assert.rejects(flow.client.connect(['device']), /push connection failed/);
+    await settle();
+    const socket = flow.sockets[0];
+    assert.equal(socket.options.rejectUnauthorized, true);
+    assert.equal(socket.options.servername, socket.options.host);
+    socket.emit('error', Object.assign(new Error('private-certificate'), { code: 'CERT_HAS_EXPIRED' }));
+    await pending;
+    assert.equal(socket.write.mock.callCount(), 0);
+    assert.equal(socket.destroy.mock.callCount(), 1);
+    assert.equal(JSON.stringify(logs).includes('private-certificate'), false);
+    flow.client.disconnect();
+    t.mock.timers.tick(120000);
+    await settle();
+    assert.equal(flow.sockets.length, 1);
+  });
 
   test('push enrolls its own receiver before MCS login without an account callback', async (t) => {
     let requests = [];

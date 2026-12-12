@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for authentication and session handling.
 // AccountSession
 // Part of homebridge-nest-accfactory
 //
@@ -10,7 +11,7 @@
 // events; credential refresh notifies cameras before ingestion resumes. This class
 // owns no resource cache or accessories, and retired replies cannot restore a session.
 //
-// Code version 2026.12.05
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -28,11 +29,22 @@ import { accountCredentials } from './credentials.js';
 const AUTH_RETRY_INITIAL = 15000;
 const AUTH_RETRY_MAX = 60000;
 const AUTH_REFRESH_FALLBACK = 3600;
+const AUTH_RESPONSE_BYTES = 1024 * 1024;
+const TERMINAL_ERRORS = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'access_denied', 'UNAUTHENTICATED', 'PERMISSION_DENIED'];
 const AUTH_TIMEOUT = 15000;
 // Client context used when enrolling the experimental Google Home SSO credential.
 // Each session reuses its account-specific device ID for token renewal.
 const GOOGLE_HOME_SSO_CLIENT_ID = '498579633514-hhlrn8mcjv1427j0s19dgfoe5cqaba4l.apps.googleusercontent.com';
 const GOOGLE_HOME_SSO_USER_AGENT = 'com.google.Chromecast/3.11 iSL/3.4 iPhone/17.5 hw/iPhone15_2 (gzip)';
+
+// Retain the five-minute margin and one-minute minimum where possible.
+// Short grants need an earlier refresh to avoid renewing at or after expiry.
+function oauthRefreshSeconds(lifetime) {
+  if (!Number.isFinite(lifetime) || lifetime < 1) {
+    return AUTH_REFRESH_FALLBACK;
+  }
+  return Math.max(Math.min(lifetime / 2, 60), lifetime - 300);
+}
 
 export default class AccountSession extends EventEmitter {
   #account = undefined;
@@ -181,7 +193,7 @@ export default class AccountSession extends EventEmitter {
 
       // Authentication can finish after shutdown; only its original account may adopt the session.
       if (this.#active === true) {
-        await this.#applyAuthorisedSession(uuid, session, isRetry);
+        await this.#applyAuthorisedSession(uuid, session, isRetry, signal);
       }
     } catch (error) {
       if (this.#active === true) {
@@ -203,7 +215,6 @@ export default class AccountSession extends EventEmitter {
   markUnauthorised(reason = '') {
     let account = this.#account;
 
-    account.authorised = false;
     account.allowRetry = true;
 
     if (reason !== '') {
@@ -212,7 +223,7 @@ export default class AccountSession extends EventEmitter {
 
     // false means authentication was lost: Observe stops and releases
     // its transport and pending image waiters before the account retries login.
-    this.emit('disconnect', false);
+    this.#retireCredentials();
 
     // Wake the lifecycle scheduler quickly instead of waiting for the old
     // refresh timer to fire.
@@ -246,15 +257,9 @@ export default class AccountSession extends EventEmitter {
 
     try {
       await this.connect(true);
-    } catch (error) {
-      // connect() handles expected auth errors internally. This guard catches
-      // unexpected failures and lets the scheduler retry later.
-      this.#log?.debug?.(
-        'Unexpected account lifecycle error for "%s": %s',
-        account.name,
-        typeof error?.message === 'string' ? error.message : String(error),
-      );
-      account.authorised = false;
+    } catch {
+      this.#log?.debug?.('Unexpected account lifecycle error for "%s"', account.name);
+      this.#retireCredentials();
       account.allowRetry = true;
     } finally {
       account.connecting = false;
@@ -298,6 +303,7 @@ export default class AccountSession extends EventEmitter {
     let tokenResponse = await fetchWrapper('get', account.issueToken, {
       signal,
       redirect: 'error',
+      maxResponseBytes: AUTH_RESPONSE_BYTES,
       headers: {
         Referer: 'https://accounts.google.com/',
         Cookie: account.cookie,
@@ -339,7 +345,7 @@ export default class AccountSession extends EventEmitter {
         oauth2: googleOAuth2Token,
         fieldTest: account.fieldTest === true,
       },
-      refreshSeconds: tokenData.expires_in - 300,
+      refreshSeconds: oauthRefreshSeconds(Number(tokenData.expires_in)),
     };
   }
 
@@ -353,6 +359,7 @@ export default class AccountSession extends EventEmitter {
         signal,
         timeout: 15000,
         redirect: 'error',
+        maxResponseBytes: AUTH_RESPONSE_BYTES,
         headers: {
           Referer: 'https://' + account.referer,
           Origin: 'https://' + account.referer,
@@ -392,6 +399,7 @@ export default class AccountSession extends EventEmitter {
           signal,
           timeout: 15000,
           redirect: 'error',
+          maxResponseBytes: AUTH_RESPONSE_BYTES,
           headers: {
             Authorization: 'Bearer ' + account.refreshToken,
             'x-oauth-client-id': GOOGLE_HOME_SSO_CLIENT_ID,
@@ -421,6 +429,14 @@ export default class AccountSession extends EventEmitter {
       );
       data = await response.json();
     } catch (error) {
+      // Fetch preserves bounded error text. Only interpret recognised OAuth failures.
+      if (error?.status === 400) {
+        try {
+          data = JSON.parse(error.body);
+        } catch {
+          // Unrecognised responses retain the ordinary HTTP retry policy.
+        }
+      }
       // Notification access is optional: a refused scope must not prevent
       // HomeGraph login and its polling fallback from working.
       if (notifications === true && error?.status === 403) {
@@ -428,7 +444,9 @@ export default class AccountSession extends EventEmitter {
       }
       // Backend bodies can contain credentials. Preserve retry status without
       // forwarding response descriptions or transport error text into logs.
-      throw Object.assign(new Error('Google Home token exchange failed'), { code: error?.status ?? error?.code });
+      if (data?.error === undefined) {
+        throw Object.assign(new Error('Google Home token exchange failed'), { code: error?.status ?? error?.code });
+      }
     }
 
     if (data?.error !== undefined) {
@@ -438,9 +456,8 @@ export default class AccountSession extends EventEmitter {
       ) {
         return await this.#connectGoogleHome(account, signal, false);
       }
-      let terminal = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'access_denied', 'UNAUTHENTICATED', 'PERMISSION_DENIED'];
       throw Object.assign(new Error('Google Home token exchange rejected'), {
-        code: terminal.includes(typeof data.error === 'string' ? data.error : data.error?.status) === true ? 401 : undefined,
+        code: TERMINAL_ERRORS.includes(typeof data.error === 'string' ? data.error : data.error?.status) === true ? 401 : undefined,
       });
     }
     let token = [data?.token, data?.accessToken, data?.access_token].find((value) => typeof value === 'string' && value.trim() !== '');
@@ -463,7 +480,7 @@ export default class AccountSession extends EventEmitter {
         cameraAuth: { key: 'Authorization', value: 'Basic ', token: jwt, oauth2: token.trim(), fieldTest: account.fieldTest === true },
         oauth2: token.trim(),
         // The Nest JWT lasts at most an hour even if Google grants a longer OAuth lifetime.
-        refreshSeconds: Math.min(Number.isFinite(lifetime) === true && lifetime > 0 ? lifetime : 3600, 3600) - 300,
+        refreshSeconds: oauthRefreshSeconds(Number.isFinite(lifetime) && lifetime >= 1 ? Math.min(lifetime, 3600) : 3600),
       };
     }
 
@@ -471,7 +488,7 @@ export default class AccountSession extends EventEmitter {
       sessionData: { access_token: token.trim() },
       cameraAuth: { oauth2: token.trim(), fieldTest: account.fieldTest === true },
       oauth2: token.trim(),
-      refreshSeconds: Number(data.expiresIn ?? data.expires_in) - 300,
+      refreshSeconds: oauthRefreshSeconds(Number(data.expiresIn ?? data.expires_in)),
     };
   }
 
@@ -484,6 +501,7 @@ export default class AccountSession extends EventEmitter {
       {
         signal,
         redirect: 'error',
+        maxResponseBytes: AUTH_RESPONSE_BYTES,
         withCredentials: true,
         headers: {
           Referer: 'https://' + account.referer,
@@ -526,6 +544,7 @@ export default class AccountSession extends EventEmitter {
     let response = await fetchWrapper('get', new URL('/session', 'https://' + account.restAPIHost).href, {
       signal,
       redirect: 'error',
+      maxResponseBytes: AUTH_RESPONSE_BYTES,
       headers: {
         Referer: 'https://' + account.referer,
         Origin: 'https://' + account.referer,
@@ -547,13 +566,9 @@ export default class AccountSession extends EventEmitter {
     return data;
   }
 
-  async #applyAuthorisedSession(uuid, { sessionData, cameraAuth, oauth2, refreshSeconds }, isRetry) {
+  async #applyAuthorisedSession(uuid, { sessionData, cameraAuth, oauth2, refreshSeconds }, isRetry, signal) {
     let account = this.#account;
 
-    // Google already subtracts its expiry safety margin. Clamp short/expired
-    // lifetimes here to avoid an immediate authentication loop on bad expiry data.
-    let refreshSecondsSafe =
-      Number.isFinite(Number(refreshSeconds)) === true ? Math.max(60, Number(refreshSeconds)) : AUTH_REFRESH_FALLBACK;
     let wasAuthorised = account?.authorised === true;
 
     let accountLabel = account.type === ACCOUNT_TYPE.GOOGLE_HOME ? 'Google Home' : account.type === ACCOUNT_TYPE.GOOGLE ? 'Google' : 'Nest';
@@ -577,21 +592,21 @@ export default class AccountSession extends EventEmitter {
       token: sessionData.access_token,
       cameraAuth,
       oauth2,
-      refreshDelay: refreshSecondsSafe * 1000,
+      refreshDelay: Math.min(2147483647, Math.ceil(refreshSeconds * 1000)),
       retryDelay: AUTH_RETRY_INITIAL,
     });
 
-    // Existing camera transports receive refreshed credentials before new source
-    // updates can be delivered. Accessory notification may await device work.
+    // Wait for camera notifications only within the existing authentication
+    // deadline. Shutdown also aborts this wait, even for a stalled consumer.
+    const cancelled = Promise.withResolvers();
+    signal.addEventListener('abort', cancelled.resolve, { once: true });
     try {
-      await this.#onAuthorised?.(uuid, account, { wasAuthorised, isRetry });
-    } catch (error) {
+      await Promise.race([this.#onAuthorised?.(uuid, account, { wasAuthorised, isRetry, signal }), cancelled.promise]);
+    } catch {
       // Accessory notification failure does not invalidate valid cloud credentials.
-      this.#log?.debug?.(
-        'Authorised account callback failed for account "%s": %s',
-        account.name,
-        typeof error?.message === 'string' ? error.message : String(error),
-      );
+      this.#log?.debug?.('Authorised account callback failed for account "%s"', account.name);
+    } finally {
+      signal.removeEventListener('abort', cancelled.resolve);
     }
 
     // The callback can await device work while invalidation or shutdown retires
@@ -604,6 +619,7 @@ export default class AccountSession extends EventEmitter {
   }
 
   #handleConnectError(account, error) {
+    let renewing = account.authorised;
     let statusCode = error?.code ?? error?.status;
 
     let accountLabel = account.type === ACCOUNT_TYPE.GOOGLE_HOME ? 'Google Home' : account.type === ACCOUNT_TYPE.GOOGLE ? 'Google' : 'Nest';
@@ -613,8 +629,7 @@ export default class AccountSession extends EventEmitter {
       ['ERR_INVALID_URL', 401, 403].includes(statusCode) === false &&
       (account.type !== ACCOUNT_TYPE.GOOGLE || statusCode !== 'USER_LOGGED_OUT');
 
-    account.authorised = false;
-    this.emit('disconnect', false);
+    this.#retireCredentials();
 
     // Treat anything other than explicit false as retryable.
     let retryState = account.allowRetry === false ? 'will not retry' : 'will retry';
@@ -647,9 +662,10 @@ export default class AccountSession extends EventEmitter {
     );
 
     this.#log?.error?.(
-      (account.allowRetry === false ? 'Authorisation failed using ' : 'Token refresh failed using ') +
+      (renewing ? 'Token refresh failed using ' : 'Sign-in failed using ') +
         accountLabel +
-        ' account for account "%s"',
+        ' for account "%s". ' +
+        (account.allowRetry ? 'Will retry automatically.' : 'Check credentials and sign in again.'),
       account.name,
     );
   }
@@ -663,12 +679,17 @@ export default class AccountSession extends EventEmitter {
     clearTimeout(account.timer);
     account.timer = undefined;
     account.connecting = false;
-    account.authorised = false;
     account.allowRetry = false;
-    this.emit('disconnect', false);
+    this.#retireCredentials();
+    this.removeAllListeners();
+  }
+
+  #retireCredentials() {
+    let account = this.#account;
+    account.authorised = false;
     account.token = undefined;
     account.cameraAuth = undefined;
     account.oauth2 = undefined;
-    this.removeAllListeners();
+    this.emit('disconnect', false);
   }
 }

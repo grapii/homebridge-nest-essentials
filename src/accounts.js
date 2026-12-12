@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for authentication and session handling.
 // Accounts
 // Part of homebridge-nest-accfactory
 //
@@ -9,7 +10,7 @@
 // acknowledge System cache commits independently of HomeKit delivery. System owns
 // the combined resource view and accessories.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -58,7 +59,7 @@ export default class Accounts {
       try {
         credentials = accountCredentials(type, { ...account, type });
       } catch {
-        // Incomplete or invalid rows must not allocate sessions or API clients.
+        options?.log?.warn?.('Skipping invalid account. Check sign-in credentials and any configured Device ID.');
         continue;
       }
 

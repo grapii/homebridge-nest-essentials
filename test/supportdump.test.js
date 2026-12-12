@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008A offline authentication regression tests.
 // Verify redaction at the log boundary, stable aliases, delta selection, and diagnostic limits.
 // Fabricated payloads retain legacy secret and alias field names to check redaction under both current source labels.
 import { getResourceKey } from '../src/utils.js';
@@ -510,4 +511,22 @@ test('HomeGraph floodlight references are aliased even before the light resource
   assert.match(output, /floodlightId/);
   assert.match(output, /REDACTED/);
   assert.match(output, /false/);
+});
+
+test('008A authentication fields and foreign accounts stay out of full and delta diagnostics', () => {
+  const { dump, lines, warnings } = capture();
+  const fields = ['authorization', 'cookie', 'refreshToken', 'oauth2', 'deviceId', 'access_token', 'camera.token'];
+  const value = Object.fromEntries(fields.map((key) => [key, 'private-' + key]));
+  value.currentTemperature = 21;
+  const raw = {
+    DEVICE_FIXTURE: { connection: 'first', source: DATA_SOURCE.PROTOBUF, value },
+    DEVICE_OTHER: { connection: 'second', source: DATA_SOURCE.PROTOBUF, value: { description: 'private-other' } },
+  };
+  for (const delta of [undefined, new Map([['DEVICE_FIXTURE', { fields: new Set(Object.keys(value)) }]])]) {
+    lines.length = 0;
+    dump(raw, 'first', delta);
+    assert.equal(lines.join('').includes('currentTemperature'), true);
+    assert.equal(lines.join('').includes('private-'), false);
+    assert.equal(warnings.length, 0);
+  }
 });

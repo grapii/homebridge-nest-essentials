@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008A offline authentication regression tests.
 // Verify real gRPC validation, connection pooling, retries, timeout and serial Observe delivery with fake HTTP/2 sessions.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
@@ -774,3 +775,53 @@ test('gRPC response buffering and terminal status handling', async (t) => {
     });
   }
 });
+
+test('008A ordinary authentication trailers cannot disclose remote text in diagnostics', async (t) => {
+  const logs = [];
+  const flow = setup(
+    t,
+    (request) => {
+      request.emit('trailers', { 'grpc-status': '16', 'grpc-message': 'private-trailer' });
+      request.close();
+    },
+    { log: { debug: (...args) => logs.push(args) } },
+  );
+  const result = await flow.transport.observe(prefix, 'ResourceApi', 'SendCommand', {}, () => {});
+  assert.equal(result.status, 16);
+  assert.equal(JSON.stringify(logs).includes('private-trailer'), false);
+});
+
+for (const kind of ['command', 'observe']) {
+  test('008A ' + kind + ' retry cannot reacquire a released session with replacement credentials', async (t) => {
+    let generation = 1;
+    const flow = setup(
+      t,
+      (request, count) => {
+        request.emit('trailers', { 'grpc-status': count === 1 ? '14' : '0' });
+        request.close();
+      },
+      { getAuthHeader: () => 'fixture-' + generation },
+    );
+    const options = { retry: 2 };
+    const result =
+      kind === 'command'
+        ? flow.transport.command(prefix, 'ResourceApi', 'SendCommand', {}, options)
+        : flow.transport.observe(prefix, 'ResourceApi', 'SendCommand', {}, () => {}, options);
+    await setImmediate();
+    assert.equal(flow.requests.length, 1);
+    t.mock.timers.tick(499);
+    flow.transport.release();
+    generation++;
+    t.mock.timers.tick(1);
+    const completion = await result;
+    assert.deepEqual(
+      [
+        flow.requests.length,
+        flow.sessions.length,
+        completion.status === 0,
+        flow.requests.some((request) => request.headers.authorization === 'fixture-2'),
+      ],
+      [1, 1, false, false],
+    );
+  });
+}

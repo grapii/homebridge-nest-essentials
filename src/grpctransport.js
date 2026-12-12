@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for authentication and session handling.
 // GrpcTransport
 // Part of homebridge-nest-accfactory
 //
@@ -9,7 +10,7 @@
 // when no UUID is supplied. Different logical connections must remain isolated;
 // keepalive and release manage the lifetime of each shared HTTP/2 session.
 //
-// Code version 2026.12.07
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -65,6 +66,8 @@ export default class GrpcTransport {
   #session = undefined;
   #sessionKey = '';
   #attachedSessionKey = '';
+  // Each public release retires both sleeping and still-in-flight retry candidates.
+  #retryWaits = new Set();
 
   #endpointHost = '';
   #userAgent = '';
@@ -133,6 +136,14 @@ export default class GrpcTransport {
   }
 
   release() {
+    for (let cancel of this.#retryWaits) {
+      cancel();
+    }
+    this.#retryWaits = new Set();
+    this.#detach();
+  }
+
+  #detach() {
     let pool = GrpcTransport.#sessionPool;
     let attachedSessionKey = this.#attachedSessionKey;
     let entry = pool.get(attachedSessionKey);
@@ -316,8 +327,8 @@ export default class GrpcTransport {
         );
       });
 
-      session.on('error', (error) => {
-        this.log?.debug?.('gRPC connection error for "%s": %s', entry.endpointHost, String(error));
+      session.on('error', () => {
+        this.log?.debug?.('gRPC connection error for "%s"', entry.endpointHost);
 
         clearInterval(entry.pingTimer);
         entry.pingTimer = undefined;
@@ -352,7 +363,7 @@ export default class GrpcTransport {
     // treat it as a fresh attach.
     if (this.#attachedSessionKey !== sessionKey || this.#session !== entry.session) {
       if (this.#attachedSessionKey !== '') {
-        this.release();
+        this.#detach();
       }
 
       entry.refCount++;
@@ -769,15 +780,11 @@ export default class GrpcTransport {
                 messageLower.includes('timeout') === true)));
 
         if (result.status !== undefined && result.status !== GrpcTransport.STATUS.OK && expectedObserveEnd !== true) {
-          let errorText = typeof result.error === 'string' && result.error !== '' ? ' error="' + result.error + '"' : '';
           this.log?.debug?.(
-            'gRPC stream closed for "%s/%s" with status=%s code="%s" message="%s"%s frames=%d httpStatus=%s',
+            'gRPC stream closed for "%s/%s" with status=%s frames=%d httpStatus=%s',
             service,
             command,
             result.status,
-            result.code,
-            result.message,
-            errorText,
             frameCount,
             Number.isFinite(httpStatus) === true ? httpStatus : 'none',
           );
@@ -846,9 +853,22 @@ export default class GrpcTransport {
     return result;
   }
 
+  async #waitForRetry(waits, count) {
+    if (waits !== this.#retryWaits) {
+      return;
+    }
+    let done = Promise.withResolvers();
+    let timer = setTimeout(done.resolve, 500 * Math.pow(2, count));
+    waits.add(done.resolve);
+    await done.promise;
+    clearTimeout(timer);
+    waits.delete(done.resolve);
+  }
+
   async command(messagePrefix, service, command, values, options = {}) {
     // Unary gRPC request.
     // Collects all response frames and returns { status, message, data }.
+    let waits = this.#retryWaits;
     let retry = Number.isFinite(Number(options.retry)) && Number(options.retry) > 0 ? Number(options.retry) : 1;
     let retryCount = Number.isFinite(Number(options._retryCount)) ? Number(options._retryCount) : 0;
     let data = [];
@@ -864,8 +884,10 @@ export default class GrpcTransport {
         result?.status === GrpcTransport.STATUS.INTERNAL ||
         result?.status === GrpcTransport.STATUS.UNAVAILABLE)
     ) {
-      let delay = 500 * Math.pow(2, retryCount);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await this.#waitForRetry(waits, retryCount);
+      if (waits !== this.#retryWaits) {
+        return { ...result, data };
+      }
 
       return this.command(messagePrefix, service, command, values, {
         ...options,
@@ -886,6 +908,7 @@ export default class GrpcTransport {
     //
     // Message callbacks are serialised so callers do not need to handle
     // concurrent onMessage execution.
+    let waits = this.#retryWaits;
     let retry = Number.isFinite(Number(options.retry)) && Number(options.retry) > 0 ? Number(options.retry) : 1;
     let retryCount = Number.isFinite(Number(options._retryCount)) ? Number(options._retryCount) : 0;
     let messageChain = Promise.resolve();
@@ -899,7 +922,7 @@ export default class GrpcTransport {
           // Do not abort the active observe stream here.
           // Handler failures are reported when the stream exits naturally.
           handlerError = error;
-          this.log?.debug?.('gRPC observe callback error for "%s/%s": %s', service, command, String(error));
+          this.log?.debug?.('gRPC observe callback error for "%s/%s"', service, command);
         }
       });
     };
@@ -924,8 +947,10 @@ export default class GrpcTransport {
         result?.status === GrpcTransport.STATUS.INTERNAL ||
         result?.status === GrpcTransport.STATUS.UNAVAILABLE)
     ) {
-      let delay = 500 * Math.pow(2, retryCount);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await this.#waitForRetry(waits, retryCount);
+      if (waits !== this.#retryWaits) {
+        return result;
+      }
 
       return this.observe(messagePrefix, service, command, values, onMessage, {
         ...options,
