@@ -1,6 +1,6 @@
 # Nest Essentials modification inventory
 
-Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d4c02af082f69e6e1cdc7afddaf88ed`. This inventory supplements file-level notices under [Apache 2.0 section 4](LICENSE). It covers the first seven development commits and Tasks 007B, 008A, 008B and 009 on `develop`, including the subsequent hot water documentation review.
+Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d4c02af082f69e6e1cdc7afddaf88ed`. This inventory supplements file-level notices under [Apache 2.0 section 4](LICENSE). It covers all fork changes on `develop` since that baseline.
 
 ## Modified inherited files
 
@@ -34,4 +34,4 @@ Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d
 
 JSON has no comment syntax. The package description and the JSON Schema description annotation identify changes without adding configuration settings. The generated lockfile has no documented modification-notice field identified here. Task 007B left its contents untouched. Review the treatment of generated metadata and notice prominence before redistribution.
 
-A branch push also exposes earlier reachable snapshots. These notices do not alter earlier files. Review the prior versions and the inventory together, seek clarification or permission from the relevant rights holders if needed, or defer sharing. No history was rewritten. This record does not establish legal clearance. See [remaining distribution checks](UPSTREAM.md#outstanding-release-review).
+Fork history was consolidated before first publication, so every published commit already carries these notices. This record does not establish legal clearance. See [remaining distribution checks](UPSTREAM.md#outstanding-release-review).
