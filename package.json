@@ -1,20 +1,16 @@
 {
-    "name": "homebridge-nest-accfactory",
-    "displayName": "Nest Accfactory",
+    "name": "homebridge-nest-essentials",
+    "displayName": "Nest Essentials",
     "type": "module",
-    "version": "1.0.0-beta.16",
-    "description": "Your Nest devices. At home in Apple Home. A Homebridge plugin with HomeKit Secure Video support for cameras and doorbells.",
+    "version": "0.1.0-alpha.1",
+    "description": "Nest Essentials is an independently maintained fork of homebridge-nest-accfactory with modified plugin identity and accessory cache handling.",
     "author": "n0rt0nthec4t",
     "license": "Apache-2.0",
-    "homepage": "https://n0rt0nthec4t.dev/homebridge-nest-accfactory",
+    "homepage": "https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/n0rt0nthec4t/homebridge-nest-accfactory.git"
+        "url": "git+https://github.com/grapii/homebridge-nest-essentials.git"
     },
-    "bugs": {
-        "url": "https://github.com/n0rt0nthec4t/homebridge-nest-accfactory/issues"
-    },
-    "funding": "https://github.com/n0rt0nthec4t/homebridge-nest-accfactory?sponsor=1",
     "keywords": [
         "apple-home",
         "homebridge",
@@ -46,6 +42,8 @@
         "LICENSE",
         "dist/**/*",
         "homebridge-ui/**/*",
+        "!homebridge-ui/public/icons/logo.png",
+        "!homebridge-ui/public/icons/logo-transparent.png",
         "config.schema.json",
         "README.md",
         "CHANGELOG.md"
@@ -76,5 +74,9 @@
         "chalk": "^6.0.1",
         "protobufjs": "^8.8.1",
         "werift": "^0.29.3"
-    }
+    },
+    "private": true,
+    "maintainers": [
+        "grapii (https://github.com/grapii)"
+    ]
 }

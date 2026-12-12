@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 104" role="img" aria-label="Nest Essentials">
+  <rect width="104" height="104" rx="25" fill="#123947"/>
+  <path d="M17 48 52 18l35 30M26 43v39h52V43" fill="none" stroke="#ecf8f5" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52 40v23" stroke="#7ce2ba" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="52" cy="63" r="10" fill="#7ce2ba"/>
+</svg>

@@ -1,5 +1,5 @@
-// Nest Accfactory settings UI
-// Part of homebridge-nest-accfactory
+// Nest Essentials settings UI
+// Derived from homebridge-nest-accfactory. Modified by the Nest Essentials fork for identity, help links and home permissions.
 //
 // startSettings() owns the configuration draft, editors and rendering. Its account
 // session owns verification, discovery and acceptance of asynchronous replies;
@@ -9,7 +9,7 @@
 // persistence, window chrome and dismissal through its native settings dialog.
 // The branded title is scoped to this iframe's dialog; native controls stay with Homebridge.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 
 // Define our modules
@@ -254,7 +254,7 @@ function createAccountSession({ request, accounts, deviceOverrides, onChange }) 
       }));
     const homes = (Array.isArray(result.homes) === true ? result.homes : [])
       .filter((home) => typeof home?.name === 'string' && home.name.trim() !== '')
-      .map((home) => ({ name: home.name.trim() }));
+      .map((home) => ({ name: home.name.trim(), ambiguous: home.ambiguous === true }));
     // A partial read supplies no evidence that missing identities were removed.
     // Keep last-known entries from this account while accepting its new values.
     discoveryInventories.set(key, {
@@ -297,7 +297,9 @@ function createAccountSession({ request, accounts, deviceOverrides, onChange }) 
       }
       for (const home of inventory.homes) {
         if (homes.has(home.name.toUpperCase()) === false) {
-          homes.set(home.name.toUpperCase(), home);
+          homes.set(home.name.toUpperCase(), { ...home });
+        } else {
+          homes.get(home.name.toUpperCase()).ambiguous = true;
         }
       }
     }
@@ -571,11 +573,11 @@ export async function startSettings(homebridge, document) {
 
   configs = structuredClone(configs);
 
-  let index = configs.findIndex((entry) => entry.platform === 'NestAccfactory');
+  let index = configs.findIndex((entry) => entry.platform === 'NestEssentials');
 
   if (index < 0) {
     index = configs.length;
-    configs.push({ platform: 'NestAccfactory', name: 'NestAccfactory' });
+    configs.push({ platform: 'NestEssentials', name: 'Nest Essentials' });
   }
 
   const block = () => configs[index];
@@ -616,6 +618,8 @@ export async function startSettings(homebridge, document) {
       problem = 'Complete the account name and valid sign-in fields before saving.';
     } else if ((block().homes ?? []).some((home) => typeof home.name !== 'string' || home.name.trim() === '')) {
       problem = 'Complete the home names before saving.';
+    } else if (new Set((block().homes ?? []).map((home) => home.name.trim().toUpperCase())).size !== (block().homes ?? []).length) {
+      problem = 'Remove duplicate home names before saving.';
     } else if ((block().devices ?? []).some((device) => typeof device.serialNumber !== 'string' || device.serialNumber.trim() === '')) {
       problem = 'Complete the device serial numbers before saving.';
     } else if (invalid !== undefined || invalidFields.size > 0) {
@@ -1307,13 +1311,20 @@ export async function startSettings(homebridge, document) {
       const inclusion = inclusionControl(
         'home',
         home.name,
-        home.exclude ?? block().options?.exclude ?? false,
+        home.exclude !== false,
         home.exclude === undefined,
         (excluded) => {
           updateHome('exclude', excluded);
           renderDevices(false);
         },
       );
+      if (accountState.homes.get(key)?.ambiguous === true) {
+        const toggle = inclusion.control.querySelector('input');
+        toggle.checked = false;
+        toggle.disabled = true;
+        inclusion.control.querySelector('span').textContent = 'Blocked';
+        inclusion.help.textContent = 'Multiple homes share this name. Use unique names and discover again before enabling this home.';
+      }
       const heading = node('header', 'device-identity editor-heading');
       heading.append(node('h3', 'editor-title', discovered === true ? home.name : 'Home settings'), inclusion.control);
       if (selected === true) {
@@ -1692,17 +1703,20 @@ export async function startSettings(homebridge, document) {
         close.title = 'Close device settings';
         row.append(close);
       }
-      // Match existing precedence without creating a device override on opening.
-      const homeOptions = block().homes?.find(
-        (home) => typeof identity?.homeName === 'string' && home.name?.trim?.().toUpperCase() === identity.homeName.toUpperCase(),
-      );
+      // Manual entries can stage preferences but cannot prove home membership.
+      const homeKey = identity?.homeName?.toUpperCase();
+      const matches = block().homes?.filter((home) => home.name?.trim?.().toUpperCase() === homeKey) ?? [];
+      const blocked = matches.length !== 1 || matches[0].exclude !== false || accountState.homes.get(homeKey)?.ambiguous === true;
       const inclusion = inclusionControl(
         'device',
         identity?.name ?? device.name ?? device.serialNumber,
-        device.exclude ?? homeOptions?.exclude ?? block().options?.exclude ?? false,
+        device.exclude ?? block().options?.exclude ?? false,
         device.exclude === undefined,
         (excluded) => updateDevice('exclude', excluded),
       );
+      if (blocked) {
+        inclusion.help.textContent = 'Blocked until a unique, enabled home is verified. This switch saves a device preference.';
+      }
       const heading = node('header', 'device-identity editor-heading');
       const title = node('div', 'editor-title');
       title.append(node('h4', undefined, identity?.name ?? 'Device settings'));
@@ -1942,9 +1956,9 @@ export async function startSettings(homebridge, document) {
         (value) => updateAccount(key, value),
       );
       if (key === 'name') {
-        const instructions = node('a', undefined, 'Sign-in instructions');
+        const instructions = node('a', undefined, 'Archived sign-in instructions');
         instructions.href =
-          'https://github.com/n0rt0nthec4t/homebridge-nest-accfactory#' +
+          'https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md#' +
           {
             [ACCOUNT_TYPE.GOOGLE]: 'google-account',
             [ACCOUNT_TYPE.NEST]: 'nest-account',

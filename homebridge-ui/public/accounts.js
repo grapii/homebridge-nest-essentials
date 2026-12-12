@@ -1,5 +1,5 @@
 // Account configuration updates
-// Part of homebridge-nest-accfactory
+// Derived from homebridge-nest-accfactory. Modified for the Nest Essentials identity.
 //
 // stageAccount() validates a reviewed connection, then adds or reconnects an
 // account in a configuration copy. Reconnects reject targets changed since setup
@@ -8,7 +8,7 @@
 // This module performs no network requests, file writes or input mutation. The
 // settings host owns staging and persistence of the returned draft.
 //
-// Code version 2026.11.30
+// Code version 2026.12.11
 // Mark Hulskamp
 
 // Define constants
@@ -34,7 +34,7 @@ export function stageAccount(configs, { name, type, credentials, target, fieldTe
 
   // Copy the full document rather than rebuilding schema-known fields: advanced
   // options and unrelated plugin blocks must survive account setup unchanged.
-  let blockIndex = result.findIndex((block) => block.platform === 'NestAccfactory');
+  let blockIndex = result.findIndex((block) => block.platform === 'NestEssentials');
 
   if (blockIndex < 0) {
     // An absent plugin block is valid for first setup, but never for reconnect:
@@ -44,7 +44,7 @@ export function stageAccount(configs, { name, type, credentials, target, fieldTe
     }
 
     blockIndex = result.length;
-    result.push({ platform: 'NestAccfactory', name: 'NestAccfactory' });
+    result.push({ platform: 'NestEssentials', name: 'Nest Essentials' });
   }
 
   let block = result[blockIndex];

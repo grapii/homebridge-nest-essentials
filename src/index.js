@@ -1,19 +1,19 @@
 // Plugin Entry Point
-// Part of homebridge-nest-accfactory
+// Derived from homebridge-nest-accfactory. Modified for the Nest Essentials identity.
 //
 // Validates the Homebridge API, registers the platform and initialises shared
 // HomeKitDevice metadata and Eve support through HomeKitHistory. Platform
 // behaviour belongs to system.js; device lifecycle belongs to HomeKitDevice.
 //
-// Code version 2026.11.30
+// Code version 2026.12.11
 // Mark Hulskamp
 'use strict';
 
 // Define our modules
-import NestAccfactory from './system.js';
+import NestEssentials from './system.js';
 import HomeKitDevice from './HomeKitDevice.js';
-HomeKitDevice.PLUGIN_NAME = 'homebridge-nest-accfactory';
-HomeKitDevice.PLATFORM_NAME = 'NestAccfactory';
+HomeKitDevice.PLUGIN_NAME = 'homebridge-nest-essentials';
+HomeKitDevice.PLATFORM_NAME = 'NestEssentials';
 // HomeKitDevice.LOGGER will be set by the system class constructor
 
 import HomeKitHistory from './HomeKitHistory.js';
@@ -26,5 +26,5 @@ export default (api) => {
   }
 
   // Register our platform with Homebridge
-  api.registerPlatform(HomeKitDevice.PLATFORM_NAME, NestAccfactory);
+  api.registerPlatform(HomeKitDevice.PLATFORM_NAME, NestEssentials);
 };

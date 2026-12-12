@@ -1,5 +1,5 @@
-// Nest Accfactory settings server
-// Part of homebridge-nest-accfactory
+// Nest Essentials settings server
+// Derived from homebridge-nest-accfactory. Modified for the Nest Essentials identity and home permissions.
 //
 // Runs isolated account checks and bounded home and device discovery. Discovery reuses
 // the API clients and plugin identity maps without constructing accessories.
@@ -8,7 +8,7 @@
 // The UI owns configuration saving. Only routine IPC route notices are suppressed;
 // other console output is preserved.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -41,7 +41,7 @@ uiConsole.log = (...args) => {
   writeLog(...args);
 };
 
-export class NestAccfactoryUiServer extends HomebridgePluginUiServer {
+export class NestEssentialsUiServer extends HomebridgePluginUiServer {
   #checking = false;
   #discovering = false;
   #inventoryReads = 0;
@@ -138,6 +138,8 @@ export class NestAccfactoryUiServer extends HomebridgePluginUiServer {
           const key = home.name.toUpperCase();
           if (homeNames.has(key) !== true) {
             homeNames.set(key, home);
+          } else {
+            homeNames.set(key, { ...homeNames.get(key), ambiguous: true });
           }
         }
         for (const device of result.devices) {
@@ -271,12 +273,16 @@ export class NestAccfactoryUiServer extends HomebridgePluginUiServer {
                           device,
                         ]),
                       ),
-                      homes: new Map(
-                        Object.values(raw)
-                          .filter((resource) => typeof resource.home?.name === 'string' && resource.home.name.trim() !== '')
-                          .map((resource) => [resource.home.name.trim().toUpperCase(), { name: resource.home.name.trim() }]),
-                      ),
+                      homes: new Map(),
                     };
+                    for (const resource of Object.values(raw)) {
+                      const name = resource.home?.name;
+                      if (typeof name === 'string' && name.trim() !== '') {
+                        const label = name.trim().toUpperCase();
+                        const previous = next.homes.get(label);
+                        next.homes.set(label, previous ? { ...previous, ambiguous: true } : { name: name.trim() });
+                      }
+                    }
                     identityChanged = isDeepStrictEqual(inventory, next) === false;
                     inventory = next;
                   }
@@ -365,7 +371,7 @@ export class NestAccfactoryUiServer extends HomebridgePluginUiServer {
 }
 
 if (isMainThread === true) {
-  new NestAccfactoryUiServer();
+  new NestEssentialsUiServer();
 } else if (workerData?.ffmpegCheck === true) {
   // The same module owns its worker entry point. Loading it must not start a
   // second IPC server or any account sessions in the probe worker.

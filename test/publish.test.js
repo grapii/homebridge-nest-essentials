@@ -1,14 +1,25 @@
-// Verify publish routing, concurrency ownership and release-note extraction from the actual workflow.
+// Modified by the Nest Essentials fork for archived workflow and publication guard checks.
+// Verify publish routing, concurrency ownership and release-note extraction from the archived upstream workflow.
 // No publishing, repository mutations or network requests are performed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const workflow = readFileSync(new URL('../.github/workflows/npm-publish.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const workflow = readFileSync(new URL('../.github/tests/npm-publish.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('the development package is private and active workflows cannot run npm publish', () => {
+  assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).private, true);
+  const folder = new URL('../.github/workflows/', import.meta.url);
+  const helper = readFileSync(new URL('macos-sign-in.yml', folder), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(helper, /^  release:\n    if: false$/m);
+  for (const file of readdirSync(folder)) {
+    assert.doesNotMatch(readFileSync(new URL(file, folder), 'utf8'), /npm\s+publish\b|id-token:\s*write/);
+  }
+});
 
 // Release-note extraction, including simulated Windows checkouts.
 function extract(context, content, version, prerelease = true, workflowText = workflow) {

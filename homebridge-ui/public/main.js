@@ -1,5 +1,5 @@
 // Google/Nest guided connection UI
-// Part of homebridge-nest-accfactory
+// Derived from homebridge-nest-accfactory. Modified for the Nest Essentials identity.
 //
 // startSetup() binds account connection/reconnection controls and returns open().
 // Connection checks leave the form editable; input changes invalidate their
@@ -9,7 +9,7 @@
 // The settings host owns the draft and final Save/Cancel actions. The UI server
 // owns network requests and temporary account sessions; setup starts no discovery.
 //
-// Code version 2026.12.05
+// Code version 2026.12.11
 // Mark Hulskamp
 
 // Define our modules
@@ -90,7 +90,7 @@ export async function startSetup(homebridge, document) {
     // original target snapshot so stale updates cannot replace another account.
     try {
       const configs = await homebridge.getPluginConfig();
-      const block = configs.find((entry) => entry.platform === 'NestAccfactory');
+      const block = configs.find((entry) => entry.platform === 'NestEssentials');
 
       const selected = reconnectIndex === undefined ? undefined : block?.accounts?.[reconnectIndex];
       if (reconnectIndex !== undefined && (Number.isInteger(reconnectIndex) !== true || selected?.type !== type)) {

@@ -1,15 +1,16 @@
 {
-  "pluginAlias": "NestAccfactory",
+  "pluginAlias": "NestEssentials",
   "pluginType": "platform",
   "singular": true,
   "customUi": true,
   "schema": {
+    "description": "Modified by the Nest Essentials fork for platform identity, account guidance and explicit home permissions.",
     "type": "object",
     "properties": {
       "name": {
         "title": "Name",
         "type": "string",
-        "default": "NestAccfactory",
+        "default": "Nest Essentials",
         "condition": "1=2"
       },
       "accounts": {
@@ -32,19 +33,19 @@
               "type": "string",
               "minLength": 1,
               "pattern": "\\S",
-              "placeholder": "See https://github.com/n0rt0nthec4t/homebridge-nest-accfactory/#nest-account"
+              "placeholder": "See https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md#nest-account"
             },
             "issueToken": {
               "type": "string",
               "minLength": 1,
               "pattern": "\\S",
-              "placeholder": "See https://github.com/n0rt0nthec4t/homebridge-nest-accfactory/#google-account"
+              "placeholder": "See https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md#google-account"
             },
             "cookie": {
               "type": "string",
               "minLength": 1,
               "pattern": "\\S",
-              "placeholder": "See https://github.com/n0rt0nthec4t/homebridge-nest-accfactory/#google-account"
+              "placeholder": "See https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md#google-account"
             },
             "refreshToken": {
               "type": "string",
@@ -119,7 +120,7 @@
           },
           "exclude": {
             "type": "boolean",
-            "description": "Prevent discovered devices from being exposed to Apple Home unless overridden for a home or device"
+            "description": "Disable devices by default within enabled homes. Individual devices can override this default."
           },
           "ffmpegDebug": {
             "type": "boolean",
@@ -194,7 +195,7 @@
             },
             "exclude": {
               "type": "boolean",
-              "description": "Controls whether this device appears in Apple Home"
+              "description": "Allow this device in Apple Home only after its home is verified and enabled. Manual entries follow the same rule."
             },
             "external": {
               "type": "string"
@@ -282,7 +283,8 @@
             },
             "exclude": {
               "type": "boolean",
-              "description": "Sets whether devices in this home appear in Apple Home by default. Individual device overrides still apply"
+              "default": true,
+              "description": "Enable this home explicitly to allow devices in Apple Home. Missing, duplicate or disabled homes block all devices, including manual entries."
             },
             "weather": {
               "type": "boolean",
@@ -433,7 +435,7 @@
       "items": [
         {
           "key": "options.exclude",
-          "title": "Disable all devices"
+          "title": "Disable devices by default"
         },
         {
           "key": "options.eveHistory",
