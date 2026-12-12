@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Verify protobuf-only Home/Away discovery, stable identity and occupancy updates without starting Homebridge.
 import { getResourceKey } from '../src/utils.js';
 import assert from 'node:assert/strict';
@@ -165,7 +166,7 @@ test('HomeGraph Home/Away retains configuration overrides and ignores unrelated 
   };
   let data = processRawData(undefined, raw, config)[homegraphSerial].data;
   assert.equal(data.description, 'Home');
-  assert.equal(data.excluded, false);
+  assert.equal(data.excluded, true);
   assert.equal(data.eveHistory, false);
   assert.deepEqual(processRawData(undefined, raw, config, undefined, new Map([['STRUCTURE_OTHER', { fields: new Set(['home']) }]])), {});
   delete raw[homegraphId].value.home.uuid;

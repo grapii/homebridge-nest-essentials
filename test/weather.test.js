@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Verify protobuf weather discovery and cached trait reconciliation without starting Homebridge or fetching forecasts.
 import assert from 'node:assert/strict';
 import { importSource } from './helpers/import-source.js';
@@ -13,7 +14,7 @@ let source = (await readFile(location, 'utf8')).replace(/from '([^']+)'/g, (matc
   return 'from ' + JSON.stringify(specifier === '../HomeKitDevice.js' ? parent : new URL(specifier, location).href);
 });
 let { default: NestWeather, processRawData } = await importSource(location, source);
-let config = { options: {}, homes: [{ protobuf_home_uuid: 'STRUCTURE_HOME', weather: true, elevation: 50 }] };
+let config = { options: {}, homes: [{ protobuf_home_uuid: 'STRUCTURE_HOME', exclude: false, weather: true, elevation: 50 }] };
 let serial = NESTLABS_MAC_PREFIX + crc24(DEVICE_TYPE.WEATHER.toUpperCase() + ':FOYER-HOME').toUpperCase();
 let traits = {
   structure_info: { rtsStructureId: 'structure.home', hgId: { value: 'foyer-home' }, name: 'Home' },
@@ -129,7 +130,7 @@ test('HomeGraph weather discovers temperature and conditions without inventing h
       },
     },
   };
-  let configuration = { options: { eveHistory: true }, homes: [{ homegraph_home_uuid: id, weather: true, elevation: 75 }] };
+  let configuration = { options: { eveHistory: true }, homes: [{ homegraph_home_uuid: id, exclude: false, weather: true, elevation: 75 }] };
   let devices = processRawData(undefined, raw, configuration);
   assert.equal(Object.values(devices)[0].full, false);
   raw[id].value.home.weather = { current_temperature: 0, condition: 'Cloudy' };
@@ -271,7 +272,7 @@ test('HomeGraph weather prefers city and state with home-name fallback and stabl
       value: { home: { uuid: 'home', name: 'Lawson', weather: { current_temperature: 20 } } },
     },
   };
-  const configuration = { options: {}, homes: [{ homegraph_home_uuid: id, weather: true }] };
+  const configuration = { options: {}, homes: [{ homegraph_home_uuid: id, exclude: false, weather: true }] };
   for (const [addressComponents, expected] of [
     [{ city: ' Lawson ', state: ' ACT ' }, 'Lawson - ACT'],
     [{ city: 'Lawson' }, 'Lawson'],
@@ -303,7 +304,7 @@ for (let source of [DATA_SOURCE.PROTOBUF, DATA_SOURCE.HOMEGRAPH]) {
     };
     let configuration = {
       options: { exclude: true, eveHistory: true },
-      homes: [{ [homegraph === true ? 'homegraph_home_uuid' : 'protobuf_home_uuid']: id, weather: true, elevation: 75 }],
+      homes: [{ [homegraph === true ? 'homegraph_home_uuid' : 'protobuf_home_uuid']: id, exclude: false, weather: true, elevation: 75 }],
     };
     let initial = Object.values(processRawData(undefined, raw, configuration))[0].data;
     configuration.devices = [{ serialNumber: initial.serialNumber, exclude: false, eveHistory: false }];

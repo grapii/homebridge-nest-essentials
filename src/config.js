@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for explicit home permissions.
 // Configuration Processor
 // Part of homebridge-nest-accfactory
 //
@@ -10,7 +11,7 @@
 // resolveDeviceOptions() reads matching device/home overrides and their common
 // history/exclusion policy after identity is known; it performs no probes or mutations.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -207,24 +208,29 @@ function processConfig(config, log) {
   // A home override is usable only when it identifies a home by name.
   config.homes = config.homes.filter((home) => typeof home?.name === 'string' && home.name.trim() !== '');
 
+  // Discovery alone supplies routing identifiers. Never trust persisted bindings.
+  for (let home of config.homes) {
+    delete home.protobuf_home_uuid;
+    delete home.homegraph_home_uuid;
+  }
   return config;
 }
 
 // Resolve common mapper policy once; device-specific settings remain with each plugin.
 function resolveDeviceOptions(config, deviceData) {
-  let deviceOptions = config?.devices?.find(
-    (device) => device?.serialNumber?.toUpperCase?.() === deviceData?.serialNumber?.toUpperCase?.(),
-  );
-  let homeOptions = config?.homes?.find(
-    (home) =>
-      home?.protobuf_home_uuid?.toUpperCase?.() === deviceData?.nest_google_home_uuid?.toUpperCase?.() ||
-      home?.homegraph_home_uuid?.toUpperCase?.() === deviceData?.nest_google_home_uuid?.toUpperCase?.(),
-  );
+  let { deviceOptions, disabled } = deviceFilter(config, deviceData?.serialNumber);
+  let id = deviceData?.nest_google_home_uuid;
+  let homes =
+    typeof id === 'string' && id.trim() !== ''
+      ? config?.homes?.filter((home) =>
+          [home?.protobuf_home_uuid, home?.homegraph_home_uuid].some(
+            (key) => typeof key === 'string' && key.toUpperCase() === id.toUpperCase(),
+          ),
+        )
+      : undefined;
+  let homeOptions = homes?.length === 1 ? homes[0] : undefined;
 
-  // Explicit inclusion must override an excluded home or plugin default.
-  // Non-boolean exclusions inherit, matching the existing mapper behavior.
-  let excluded =
-    [deviceOptions?.exclude, homeOptions?.exclude, config?.options?.exclude].find((value) => typeof value === 'boolean') === true;
+  let excluded = homeOptions?.exclude !== false || disabled;
 
   return {
     deviceOptions,
@@ -234,5 +240,19 @@ function resolveDeviceOptions(config, deviceData) {
   };
 }
 
+// Apply the device default only inside an authorised home. A conflicting or
+// malformed override must never silently broaden configured access.
+function deviceFilter(config, serialNumber) {
+  let matches =
+    config?.devices?.filter(
+      (device) => typeof serialNumber === 'string' && device?.serialNumber?.trim?.().toUpperCase() === serialNumber.trim().toUpperCase(),
+    ) ?? [];
+  let deviceOptions = matches[0];
+  let disabled =
+    matches.some((device) => device.exclude !== undefined && device.exclude !== false) ||
+    (deviceOptions?.exclude !== false && config?.options?.exclude === true);
+  return { deviceOptions, disabled };
+}
+
 // Define exports
-export { processConfig, resolveDeviceOptions };
+export { processConfig, resolveDeviceOptions, deviceFilter };

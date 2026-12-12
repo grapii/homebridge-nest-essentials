@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Verify cross-device mapper contracts, configuration precedence and incremental discovery.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -46,12 +47,14 @@ import { importSource } from './helpers/import-source.js';
       }
     });
     for (let [plugin, home, device, expected] of [
-      [false, undefined, undefined, false],
+      [false, undefined, undefined, true],
       [true, undefined, undefined, true],
-      [true, false, undefined, false],
+      [true, false, undefined, true],
       [false, true, undefined, true],
-      [true, true, false, false],
+      [true, true, false, true],
       [false, false, true, true],
+      [false, false, undefined, false],
+      [true, false, false, false],
       [true, false, true, true],
     ]) {
       test('exclusion precedence: ' + label + ', plugin=' + plugin + ', home=' + home + ', device=' + device, () => {

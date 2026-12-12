@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008A offline authentication regression tests and home permissions.
 // Verify configuration processing and runtime/browser credential validation.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -583,20 +584,22 @@ test('device option resolution matches both home ID forms and preserves first-ma
     deviceOptions: undefined,
     homeOptions: undefined,
     eveHistory: false,
-    excluded: false,
+    excluded: true,
   });
 });
 
 for (let [plugin, home, device, expected] of [
   [true, undefined, undefined, true],
-  [true, false, undefined, false],
+  [true, false, undefined, true],
   [false, true, undefined, true],
-  [true, true, false, false],
+  [true, true, false, true],
   [false, false, true, true],
+  [false, false, undefined, false],
+  [true, false, false, false],
   [true, null, 'false', true],
   [false, true, 0, true],
-  [true, false, null, false],
-  [undefined, undefined, undefined, false],
+  [true, false, null, true],
+  [undefined, undefined, undefined, true],
 ]) {
   test('common exclusion honours explicit booleans: ' + JSON.stringify([plugin, home, device]), () => {
     let result = resolveDeviceOptions(
@@ -632,3 +635,23 @@ for (let [plugin, device, expected] of [
     assert.equal(result.eveHistory, expected);
   });
 }
+
+for (const [environment, validate] of Object.entries({ runtime: runtimeCredentials, browser: browserCredentials })) {
+  test('008A ' + environment + ' rejects embedded NUL before HTTP header construction', () => {
+    assert.throws(() => validate(ACCOUNT_TYPE.GOOGLE_HOME, { refreshToken: 'fixture\u0000value' }), { code: 401 });
+  });
+}
+
+test('009 schema and runtime require explicit inclusion and discard persisted home bindings', (t) => {
+  t.mock.method(child_process, 'spawnSync', () => ({ error: new Error('Offline fixture') }));
+  const schema = JSON.parse(fs.readFileSync(new URL('../config.schema.json', import.meta.url), 'utf8'));
+  assert.equal(schema.schema.properties.homes.items.properties.exclude.default, true);
+  const config = processConfig({
+    homes: [{ name: 'Garden', exclude: false, protobuf_home_uuid: 'FORGED', homegraph_home_uuid: 'FORGED' }],
+    devices: [{ serialNumber: 'TEST', exclude: false }],
+  }, { warn() {}, info() {} });
+  assert.deepEqual(config.homes, [{ name: 'Garden', exclude: false }]);
+  for (const id of ['FORGED', '', undefined]) {
+    assert.equal(resolveDeviceOptions(config, { serialNumber: 'TEST', nest_google_home_uuid: id }).excluded, true);
+  }
+});

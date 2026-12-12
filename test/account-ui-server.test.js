@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Verify settings-server account/discovery routes and real FFmpeg worker results.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -209,7 +210,7 @@ import { Worker } from 'node:worker_threads';
     assert.deepEqual(await result, { status: 'partial', devices: [], homes: [] });
   });
 
-  test('shared discovery projects home names, merges matching names and honours removal and stale batches', async (context) => {
+  test('shared discovery projects home names, flags ambiguous names and honours removal and stale batches', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     const fixture = discoveryFixture(context, 2);
     const home = (resourceId, name) => ({
@@ -227,7 +228,7 @@ import { Worker } from 'node:worker_threads';
     const pending = discover({ accounts: [] });
     await new Promise((resolve) => setImmediate(resolve));
     context.mock.timers.tick(0);
-    assert.deepEqual(await pending, { status: 'success', devices: [], homes: [{ name: 'Lawson' }] });
+    assert.deepEqual(await pending, { status: 'success', devices: [], homes: [{ name: 'Lawson', ambiguous: true }] });
     assert.equal(fixture.closed, 2);
   });
 

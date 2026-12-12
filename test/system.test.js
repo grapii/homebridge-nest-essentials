@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008B credential delivery regressions and home permissions.
 // Verify platform ingestion, accessory lifecycle, account ownership and fallback.
 // Fixture setup remains local to the contract it supports.
 import { getResourceKey } from '../src/utils.js';
@@ -9,7 +10,7 @@ import { platformHarness } from './helpers/platform-harness.js';
 import { runtime } from './helpers/platform-runtime.js';
 import hap from './helpers/homebridge-hap.js';
 import HomeKitDevice from '../src/HomeKitDevice/HomeKitDevice.js';
-import { fixtures, config, home } from './helpers/discovery-fixtures.js';
+import { fixtures, home } from './helpers/discovery-fixtures.js';
 import { importSource } from './helpers/import-source.js';
 
 // system fixtures and contracts.
@@ -183,7 +184,7 @@ import { importSource } from './helpers/import-source.js';
 
   for (let source of [DATA_SOURCE.HOMEGRAPH, DATA_SOURCE.PROTOBUF]) {
     test('support dumps retain unmapped device updates without a HomeKit accessory: ' + source, async (context) => {
-      let flow = await platformHarness(context, { config: { supportDump: true }, map: () => ({}) });
+      let flow = await platformHarness(context, { homes: [], config: { supportDump: true }, map: () => ({}) });
       let nativeId = source === DATA_SOURCE.HOMEGRAPH ? 'unmapped' : 'DEVICE_UNMAPPED';
       let id = source === DATA_SOURCE.HOMEGRAPH ? getResourceKey('account', source, nativeId) : nativeId;
       let field = source === DATA_SOURCE.HOMEGRAPH ? 'unmappedDiagnostic.motionEnabled' : 'unmapped_diagnostic';
@@ -618,9 +619,16 @@ import { importSource } from './helpers/import-source.js';
 
   test('HomeGraph native IDs are scoped by account/source/kind and routed without cache keys', async (context) => {
     let selected = 'DEVICE_TEST';
+    let owned = undefined;
     let flow = await platformHarness(context, {
       type: DEVICE_TYPE.CAMERA,
-      map: (raw) => (raw[selected] === undefined ? {} : { FIXTURE: { full: true, data: { ...data, nest_google_device_uuid: selected } } }),
+      map: (raw) => {
+        if (raw[selected] === undefined) {
+          return {};
+        }
+        owned = raw;
+        return { FIXTURE: { full: true, data: { ...data, nest_google_device_uuid: selected } } };
+      },
     });
     let accessory = flow.device.accessory;
     let services = accessory.services.map((service) => [service.UUID, service.subtype]);
@@ -634,17 +642,22 @@ import { importSource } from './helpers/import-source.js';
     let batch = (kind = 'DEVICE') => ({
       source: DATA_SOURCE.HOMEGRAPH,
       isCurrent: () => true,
-      changes: [{ resourceId: nativeId, kind, value: { fixture: { active: true } }, fields: new Set(['fixture']) }],
+      changes: [{
+        resourceId: nativeId,
+        kind,
+        value: kind === 'STRUCTURE' ? { home: { name: 'account-HomeGraph-home' } } : { fixture: { active: true } },
+        fields: new Set([kind === 'STRUCTURE' ? 'home' : 'fixture']),
+      }],
     });
     selected = primary;
     await flow.sendBatch(batch());
     await flow.sendBatch(batch(), 'other');
     await flow.sendBatch(batch('STRUCTURE'));
-    assert.equal(flow.raw.DEVICE_TEST.source, DATA_SOURCE.PROTOBUF);
-    assert.equal(flow.raw[primary].connection, 'account');
-    assert.equal(flow.raw[foreign], undefined, 'another account is absent from the selected mapping view');
-    assert.equal(flow.raw[home].source, DATA_SOURCE.HOMEGRAPH);
-    assert.equal(flow.raw[primary].resourceId, nativeId);
+    assert.equal(owned.DEVICE_TEST.source, DATA_SOURCE.PROTOBUF);
+    assert.equal(owned[primary].connection, 'account');
+    assert.equal(owned[foreign], undefined, 'another account is absent from the selected mapping view');
+    assert.equal(owned[home].source, DATA_SOURCE.HOMEGRAPH);
+    assert.equal(owned[primary].resourceId, nativeId);
     assert.equal(flow.device.deviceData.apiAccess.resourceId, nativeId);
     assert.equal(flow.device.accessory, accessory);
     assert.equal(flow.registered.length, 1);
@@ -653,7 +666,8 @@ import { importSource } from './helpers/import-source.js';
       services,
     );
     await flow.device.set({ uuid: primary, streaming_enabled: false });
-    assert.deepEqual(homegraph.set.mock.calls[0].arguments, [nativeId, { streaming_enabled: false }]);
+    assert.equal(typeof homegraph.set.mock.calls[0].arguments[2], 'function');
+    assert.deepEqual(homegraph.set.mock.calls[0].arguments.slice(0, 2), [nativeId, { streaming_enabled: false }]);
     assert.deepEqual(await flow.device.get({ uuid: primary, camera_snapshot: true }), { uuid: primary, camera_snapshot: 'reading' });
     assert.equal(homegraph.get.mock.calls[0].arguments[0], nativeId);
     await assert.rejects(flow.device.set({ uuid: foreign, streaming_enabled: false }), /authorised device account/);
@@ -665,7 +679,7 @@ import { importSource } from './helpers/import-source.js';
       },
       'other',
     );
-    assert.equal(flow.raw[foreign], undefined);
+    assert.equal(owned[foreign], undefined);
     assert.equal((await flow.device.get({ uuid: primary, camera_snapshot: true })).camera_snapshot, 'reading');
     assert.equal(flow.removed.length, 0);
   });
@@ -677,7 +691,7 @@ import { importSource } from './helpers/import-source.js';
       let flow = await platformHarness(context, {
         type: DEVICE_TYPE.LOCK,
         value: protobuf,
-        map: (raw, changed) => mapLock(undefined, raw, { options: {} }, undefined, changed),
+        map: (raw, changed, settings) => mapLock(undefined, raw, settings, undefined, changed),
         onAdd: (device) => device.addService(hap.Service.LockMechanism, '', 1),
       });
       await flow.send('STRUCTURE_HOME', { fixture: {} });
@@ -700,7 +714,12 @@ import { importSource } from './helpers/import-source.js';
         source: DATA_SOURCE.HOMEGRAPH,
         isCurrent: () => true,
         changes: [
-          { resourceId: 'home', kind: 'STRUCTURE', value: { home: { uuid: 'home', name: 'Test' } }, fields: new Set(['home']) },
+          {
+            resourceId: 'home',
+            kind: 'STRUCTURE',
+            value: { home: { uuid: 'home', name: 'account-HomeGraph-home' } },
+            fields: new Set(['home']),
+          },
           { resourceId: 'lock', kind: 'DEVICE', value: device, fields: new Set(Object.keys(device)) },
         ],
       });
@@ -727,7 +746,8 @@ import { importSource } from './helpers/import-source.js';
         assert.equal(accessory.getService(hap.Service.LockMechanism), service);
         assert.equal(flow.device.deviceData.nest_google_device_uuid, getResourceKey('account', DATA_SOURCE.PROTOBUF, 'DEVICE_TEST'));
         await flow.device.set({ uuid: 'DEVICE_TEST', bolt_lock: false });
-        assert.deepEqual(set.mock.calls[0].arguments, ['DEVICE_TEST', { bolt_lock: false }]);
+        assert.equal(typeof set.mock.calls[0].arguments[2], 'function');
+        assert.deepEqual(set.mock.calls[0].arguments.slice(0, 2), ['DEVICE_TEST', { bolt_lock: false }]);
       } else {
         assert.deepEqual(flow.removed, [accessory]);
         assert.equal(set.mock.callCount(), 0);
@@ -842,7 +862,8 @@ import { importSource } from './helpers/import-source.js';
         assert.equal(flow.device.deviceData.nest_google_device_uuid, homegraphId);
         assert.equal(flow.device.deviceData.apiAccess.resourceId, 'alternate');
         await flow.device.set({ uuid: homegraphId, streaming_enabled: true });
-        assert.deepEqual(homegraph.set.mock.calls[0].arguments, ['alternate', { streaming_enabled: true }]);
+        assert.equal(typeof homegraph.set.mock.calls[0].arguments[2], 'function');
+        assert.deepEqual(homegraph.set.mock.calls[0].arguments.slice(0, 2), ['alternate', { streaming_enabled: true }]);
       } else {
         assert.equal(flow.device.deviceData.nest_google_device_uuid, getResourceKey('account', DATA_SOURCE.PROTOBUF, 'DEVICE_TEST'));
       }
@@ -890,12 +911,12 @@ import { importSource } from './helpers/import-source.js';
       let flow = await platformHarness(context, {
         type: DEVICE_TYPE.CAMERA,
         value: {},
-        map: (raw, changed) => {
+        map: (raw, changed, settings) => {
           let owner = raw.DEVICE_TEST?.connection;
           if (owner !== undefined) {
             views.set(owner, structuredClone(raw));
           }
-          return mapCamera(undefined, raw, config, DEVICE_TYPE.CAMERA, changed);
+          return mapCamera(undefined, raw, settings, DEVICE_TYPE.CAMERA, changed);
         },
       });
       let second = first === 'account' ? 'other' : 'account';
@@ -947,7 +968,8 @@ import { importSource } from './helpers/import-source.js';
       );
       await flow.device.set({ uuid: selected, streaming_enabled: false });
       let primaryAPI = flow.accounts.get(first).googleProtobufAPI;
-      assert.deepEqual(primaryAPI.set.mock.calls.at(-1).arguments, ['DEVICE_TEST', { streaming_enabled: false }]);
+      assert.equal(typeof primaryAPI.set.mock.calls.at(-1).arguments[2], 'function');
+      assert.deepEqual(primaryAPI.set.mock.calls.at(-1).arguments.slice(0, 2), ['DEVICE_TEST', { streaming_enabled: false }]);
 
       // Removing the unused duplicate cannot delete or republish the selected accessory.
       await remove(second);
@@ -982,11 +1004,11 @@ import { importSource } from './helpers/import-source.js';
     let flow = await platformHarness(context, {
       type: DEVICE_TYPE.THERMOSTAT,
       value: {},
-      map: (raw, changed) => {
+      map: (raw, changed, settings) => {
         if (raw.DEVICE_TEST !== undefined) {
           views.set(raw.DEVICE_TEST.connection, structuredClone(raw));
         }
-        return mapThermostat(undefined, raw, config, DEVICE_TYPE.THERMOSTAT, changed);
+        return mapThermostat(undefined, raw, settings, DEVICE_TYPE.THERMOSTAT, changed);
       },
     });
     flow.accounts.set('other', { name: 'Other', authorised: true });
@@ -1011,9 +1033,10 @@ import { importSource } from './helpers/import-source.js';
     assert.equal(flow.device.deviceData.current_temperature, 21);
   });
 
-  test('same-named homes retain independent account bindings without mutating configuration', async (context) => {
+  test('same-named homes cannot gain bindings or mutate configuration', async (context) => {
     let configurations = new Map();
     let flow = await platformHarness(context, {
+      homes: [],
       value: {},
       map: (raw, changed, settings) => {
         for (let value of Object.values(raw)) {
@@ -1045,8 +1068,8 @@ import { importSource } from './helpers/import-source.js';
         owner,
       );
     }
-    assert.equal(configurations.get('account').homes[0].protobuf_home_uuid, 'STRUCTURE_A');
-    assert.equal(configurations.get('other').homes[0].protobuf_home_uuid, 'STRUCTURE_B');
+    assert.equal(configurations.get('account').homes[0].protobuf_home_uuid, undefined);
+    assert.equal(configurations.get('other').homes[0].protobuf_home_uuid, undefined);
     assert.equal(configurations.get('account').homes[0].exclude, true);
     assert.equal(configurations.get('other').homes[0].elevation, 600);
     assert.deepEqual(flow.platform.config.homes, configured);
@@ -1061,7 +1084,7 @@ import { importSource } from './helpers/import-source.js';
         },
       ],
     });
-    assert.equal(configurations.get('account').homes[0].protobuf_home_uuid, 'STRUCTURE_A', 'partial updates retain home identity');
+    assert.equal(configurations.get('account').homes[0].protobuf_home_uuid, undefined, 'partial updates cannot grant access');
     assert.deepEqual(flow.platform.config.homes, configured);
   });
 
@@ -1157,7 +1180,8 @@ import { importSource } from './helpers/import-source.js';
       assert.equal(flow.device.accessory, accessory);
       assert.equal((await flow.device.get({ uuid: selected, sample: true })).sample, 'registered-reading');
       await flow.device.set({ uuid: selected, sample: false });
-      assert.deepEqual(api.set.mock.calls[0].arguments, ['native', { sample: false }]);
+      assert.equal(typeof api.set.mock.calls[0].arguments[2], 'function');
+      assert.deepEqual(api.set.mock.calls[0].arguments.slice(0, 2), ['native', { sample: false }]);
       let previous = selected;
       selected = 'DEVICE_TEST';
       full = false;
@@ -1187,7 +1211,8 @@ import { importSource } from './helpers/import-source.js';
       assert.equal(set.mock.callCount(), sameAccount === true ? 1 : 0);
       assert.equal(get.mock.callCount(), sameAccount === true ? 1 : 0);
       if (sameAccount === true) {
-        assert.deepEqual(set.mock.calls[0].arguments, ['DEVICE_TEST', { sample: true }]);
+        assert.equal(typeof set.mock.calls[0].arguments[2], 'function');
+        assert.deepEqual(set.mock.calls[0].arguments.slice(0, 2), ['DEVICE_TEST', { sample: true }]);
         await assert.rejects(flow.device.set({ uuid: previous, sample: false }), /authorised device account/);
         assert.equal(api.set.mock.callCount(), 1, 'retired source routes cannot receive commands');
       }
@@ -1362,3 +1387,16 @@ for (let owner of ['account', 'other']) {
     assert.equal(flow.removed.length, 0);
   });
 }
+
+test('008B camera credential delivery redacts failures and skips cancelled notifications', async (t) => {
+  const flow = await platformHarness(t, { type: DEVICE_TYPE.CAMERA });
+  const delivery = t.mock.method(HomeKitDevice, 'message', async () => {
+    throw new Error('private-delivery');
+  });
+  await flow.authorise('account', flow.connection);
+  assert.equal(delivery.mock.callCount(), 1);
+  assert.ok(flow.logs.some((entry) => String(entry[1]).includes('Unable to update camera auth')));
+  assert.equal(JSON.stringify(flow.logs).includes('private-delivery'), false);
+  await flow.authorise('account', flow.connection, { signal: AbortSignal.abort() });
+  assert.equal(delivery.mock.callCount(), 1);
+});

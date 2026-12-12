@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Start the real platform against injected account/discovery/HTTP boundaries.
 // Tests feed Observe messages and exercise public device SET/GET routes without exposing private methods.
 import assert from 'node:assert/strict';
@@ -105,7 +106,55 @@ export async function platformHarness(context, options = {}) {
     logs.push(['unauthorised', ...args]);
   };
   context.mock.method(Accounts, 'fromConfig', (config, supplied) => {
-    receiveBatch = supplied.onData;
+    // Older transport/lifecycle fixtures omit topology. Give them a separate,
+    // explicitly included structure per source. Permission tests supply their own.
+    let seeded = new Set();
+    let members = new Set();
+    receiveBatch = (uuid, batch) => {
+      if (options.homes !== undefined || !batch.isCurrent()) {
+        return supplied.onData(uuid, batch);
+      }
+      let protobuf = batch.source === DATA_SOURCE.PROTOBUF;
+      let id = protobuf ? (options.value?.device_info?.pairerId?.resourceId ?? 'STRUCTURE_FIXTURE') : 'fixture';
+      let name = uuid + '-' + batch.source;
+      let changes = batch.changes.map((change) => {
+        let member = name + change.resourceId;
+        if (change.remove) {
+          members.delete(member);
+          return change;
+        }
+        let value = { ...change.value };
+        if (change.kind === 'STRUCTURE') {
+          if (protobuf && change.resourceId === 'STRUCTURE_HOME') {
+            value.structure_info ??= { name: id === 'STRUCTURE_HOME' ? name : name + '-home' };
+          }
+        } else if (protobuf) {
+          if (!members.has(member) || value.device_info !== undefined) {
+            value.device_info = { pairerId: { resourceId: id }, ...value.device_info };
+          }
+        } else {
+          value.structureId ??= id;
+        }
+        members.add(member);
+        return { ...change, value };
+      });
+      if (!seeded.has(name)) {
+        seeded.add(name);
+        if (!config.homes.some((row) => row.name === name)) {
+          config.homes.push({ name, exclude: false });
+        }
+        config.homes.push({ name: name + '-home', exclude: false });
+        const value = protobuf ? { structure_info: { name } } : { home: { name } };
+        changes.unshift({
+          resourceId: id,
+          mappingId: protobuf ? id : undefined,
+          kind: 'STRUCTURE',
+          value,
+          fields: new Set(Object.keys(value)),
+        });
+      }
+      return supplied.onData(uuid, { ...batch, changes });
+    };
     // Emulate the authenticated manager boundary; protocol clients and System's
     // commit/reconciliation code remain real in this platform integration harness.
     connection.dataQueue = Promise.resolve();
@@ -126,7 +175,7 @@ export async function platformHarness(context, options = {}) {
         },
         log: supplied.log,
         onData: (batch) => {
-          let run = account.dataQueue.then(() => (batch.isCurrent() === true ? supplied.onData(uuid, batch) : undefined));
+          let run = account.dataQueue.then(() => (batch.isCurrent() === true ? receiveBatch(uuid, batch) : undefined));
           account.dataQueue = run.catch(() => {});
           return run;
         },
@@ -160,7 +209,15 @@ export async function platformHarness(context, options = {}) {
   let log = Object.fromEntries(
     ['debug', 'info', 'warn', 'error', 'success'].map((level) => [level, (...args) => logs.push([level, ...args])]),
   );
-  let platform = new Platform(log, { options: { eveHistory: false, debug: true, ...options.config } }, api);
+  let platform = new Platform(
+    log,
+    {
+      homes: structuredClone(options.homes ?? [{ name: 'account-Protobuf', exclude: false }]),
+      devices: options.devices,
+      options: { eveHistory: false, debug: true, ...options.config },
+    },
+    api,
+  );
   for (let accessory of options.cachedAccessories ?? []) {
     platform.configureAccessory(accessory);
   }

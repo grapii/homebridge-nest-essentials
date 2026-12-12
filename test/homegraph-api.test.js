@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for Task 008A offline authentication regression tests and home permissions.
 // Exercise native Foyer ingestion and commands through a fabricated, account-scoped boundary.
 import assert from 'node:assert/strict';
 import { getResourceKey } from '../src/utils.js';
@@ -5104,3 +5105,55 @@ for (let phase of ['identity', 'protect', 'status']) {
     });
   }
 }
+
+for (const status of [7, 16]) {
+  test('008A current HomeGraph rejection distinguishes gRPC status ' + status, async (t) => {
+    const flow = setup(t, { poll: true });
+    flow.session.markUnauthorised = t.mock.fn(() => {
+      flow.session.account.authorised = false;
+      flow.session.emit('disconnect', false);
+    });
+    await flow.client.connect();
+    const transport = flow.transports[0];
+    transport.command = t.mock.fn(async () => ({ status }));
+    await assert.rejects(flow.client.refresh());
+    t.mock.timers.tick(5000);
+    await setImmediate();
+    assert.deepEqual([flow.session.markUnauthorised.mock.callCount(), transport.command.mock.callCount()], status === 16 ? [1, 1] : [0, 2]);
+  });
+}
+
+test('008A retired HomeGraph auth rejection cannot invalidate a renewed session', async (t) => {
+  const flow = setup(t);
+  flow.session.markUnauthorised = t.mock.fn();
+  await flow.client.connect();
+  const delayed = Promise.withResolvers();
+  const old = flow.transports[0];
+  old.command = t.mock.fn(() => delayed.promise);
+  const read = flow.client.refresh().catch(() => false);
+  await setImmediate();
+  assert.equal(old.command.mock.callCount(), 1);
+  flow.session.emit('disconnect', true);
+  flow.session.account.cameraAuth.oauth2 = 'renewed';
+  flow.session.emit('authorised');
+  await setImmediate();
+  delayed.resolve({ status: 16 });
+  await read;
+  assert.equal(flow.session.markUnauthorised.mock.callCount(), 0);
+  assert.equal(flow.transports.length, 2);
+  assert.equal(flow.transports[1].options.getAuthHeader() === 'Bearer renewed', true);
+});
+
+test('009 revoked HomeGraph permission stops a combined write after its first request', async (t) => {
+  const flow = setup(t);
+  flow.traits[0].category[0].attributes.properties.push({ name: 'temperatureUnit', value: { text: 'C' } });
+  await flow.client.connect();
+  let allowed = true;
+  const write = t.mock.fn(async () => {
+    allowed = false;
+    return { status: 0, data: [{}] };
+  });
+  flow.transports[0].command = write;
+  await assert.rejects(flow.client.set('thermostat', { temperature_scale: 'F', target_temperature: 25 }, () => allowed));
+  assert.equal(write.mock.callCount(), 1);
+});

@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for registration and independent identity checks and home permissions.
 // Verify platform bootstrap, plugin registry and early device-identity discovery.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -32,9 +33,19 @@ import { createMappingContext } from '../src/translator.js';
   test('entry registers the real platform and shared Eve metadata', () => {
     let calls = [];
     registerPlatform({ registerPlatform: (...args) => calls.push(args) });
-    assert.deepEqual(calls, [['NestAccfactory', Platform]]);
-    assert.equal(HomeKitDevice.PLUGIN_NAME, 'homebridge-nest-accfactory');
+    assert.deepEqual(calls, [['NestEssentials', Platform]]);
+    assert.equal(HomeKitDevice.PLUGIN_NAME, 'homebridge-nest-essentials');
     assert.equal(typeof HomeKitDevice.EVEHOME, 'function');
+  });
+
+  test('the same device has stable, independent UUIDs across plugin identities', () => {
+    const serial = 'fixture-thermostat';
+    const current = HomeKitDevice.generateUUID(HomeKitDevice.PLUGIN_NAME, { hap }, serial);
+    const upstream = HomeKitDevice.generateUUID('homebridge-nest-accfactory', { hap }, serial);
+    assert.notEqual(current, upstream);
+    assert.equal(current, hap.uuid.generate('homebridge-nest-essentials_' + serial.toUpperCase()));
+    assert.equal(current, HomeKitDevice.generateUUID(HomeKitDevice.PLUGIN_NAME, { hap }, serial.toUpperCase()));
+    assert.equal(upstream, HomeKitDevice.generateUUID('homebridge-nest-accfactory', { hap }, serial));
   });
 
   test('registry loads every supported device family and only device subclasses', async () => {
@@ -105,7 +116,7 @@ import { createMappingContext } from '../src/translator.js';
     assert.equal(platform.cachedAccessories[0], accessory);
     let stale = { displayName: 'Stale', getService() {} };
     platform.configureAccessory(stale);
-    assert.deepEqual(removed, [['homebridge-nest-accfactory', 'NestAccfactory', [stale]]]);
+    assert.deepEqual(removed, [['homebridge-nest-essentials', 'NestEssentials', [stale]]]);
     assert.deepEqual(platform.cachedAccessories, [accessory]);
     await callbacks.get('didFinishLaunching')();
     assert.equal(
@@ -518,7 +529,7 @@ import { createMappingContext } from '../src/translator.js';
       const configuration = {
         options: { exclude: true, eveHistory: true },
         devices: [{ serialNumber: originalSerial, exclude: false, eveHistory: false }],
-        homes: [{ protobuf_home_uuid: 'STRUCTURE_HOME', weather: true }],
+        homes: [{ protobuf_home_uuid: 'STRUCTURE_HOME', exclude: false, weather: true }],
       };
       const mapped = module.processRawData(undefined, raw, configuration, type, undefined, identityContext);
       assert.deepEqual(Object.keys(mapped), [originalSerial]);
@@ -561,7 +572,7 @@ import { createMappingContext } from '../src/translator.js';
           },
         },
       };
-      configuration.homes.push({ homegraph_home_uuid: graphId, weather: true });
+      configuration.homes.push({ homegraph_home_uuid: graphId, exclude: false, weather: true });
       // Both source records may be present before ADD has persisted the binding.
       const mixedContext = { api, cachedAccessories: [{ UUID: originalUUID }] };
       assert.deepEqual(Object.keys(module.processRawData(undefined, { ...graph, ...raw }, configuration, type, undefined, mixedContext)), [
@@ -634,8 +645,8 @@ import { createMappingContext } from '../src/translator.js';
       const switched = module.identifyDevice(graph, key);
       assert.equal(original.serialNumber, switched.serialNumber);
       assert.equal(
-        HomeKitDevice.generateUUID('NestAccfactory', { hap }, original.serialNumber),
-        HomeKitDevice.generateUUID('NestAccfactory', { hap }, switched.serialNumber),
+        HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, original.serialNumber),
+        HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, switched.serialNumber),
       );
       protobuf.STRUCTURE_HOME.value.structure_info.rtsStructureId = 'different-legacy-home';
       assert.equal(module.identifyDevice(protobuf, 'STRUCTURE_HOME').serialNumber, original.serialNumber);

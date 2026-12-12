@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for authentication, session handling and command permissions.
 // HomeGraphAPI
 // Part of homebridge-nest-accfactory
 //
@@ -10,7 +11,7 @@
 // device ownership checks prevent retired work from updating a replacement.
 // GoogleHomePush owns receiver enrollment/recovery; this API owns state ingestion.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 
 // Define node.js modules
@@ -270,6 +271,10 @@ export default class HomeGraphAPI {
       let error = new Error('HomeGraph ' + method + ' request failed');
       // Only numeric protocol status leaves the transport boundary, never backend messages.
       error.status = Number.isInteger(response?.status) === true ? response.status : undefined;
+      // Only a current UNAUTHENTICATED reply retires the account, never PERMISSION_DENIED.
+      if (error.status === 16) {
+        this.#options.session?.markUnauthorised('homegraph-unauthenticated');
+      }
       throw error;
     }
     return response.data[0];
@@ -974,10 +979,11 @@ export default class HomeGraphAPI {
   // values contains shared setting names, e.g. { target_temperature: 21 }.
   // Success resolves without a value; SET does not mutate the committed cache.
   // AggregateError can mean partial cloud success; polling reconciles actual state.
-  async set(resourceId, values) {
+  async set(resourceId, values, permitted = () => true) {
     let connection = this.#connection;
     let token = this.#token();
-    let isCurrent = () => connection !== undefined && this.#connection === connection && token !== undefined && this.#token() === token;
+    let isCurrent = () =>
+      permitted() === true && connection !== undefined && this.#connection === connection && token !== undefined && this.#token() === token;
 
     // Validate parameters before resource lookup or network work.
     // HomeGraph also accepts owner-supplied OAuth without an AccountSession.
@@ -1026,6 +1032,9 @@ export default class HomeGraphAPI {
           ['hvac_mode', 'target_temperature', 'target_temperature_low', 'target_temperature_high'].includes(key) === true
         ) {
           throw new Error('Thermostat mode change failed; dependent setting was not sent');
+        }
+        if (!isCurrent()) {
+          throw new Error('Device setting belongs to a retired session or device');
         }
         let resource = this.resources.get(id);
         let setting = await this.#buildSetting(id, key, value, values, resource, appliedMode, isCurrent);

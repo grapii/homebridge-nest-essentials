@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Verify platform command/query routing, cloud outcomes and snapshot deadlines.
 // Fixture setup remains local to the contract it supports.
 import assert from 'node:assert/strict';
@@ -391,6 +392,14 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
     });
   }
 
+  async function selectHomeGraph(flow) {
+    await flow.sendBatch({
+      source: DATA_SOURCE.HOMEGRAPH,
+      isCurrent: () => true,
+      changes: [{ resourceId: 'DEVICE_TEST', mappingId: 'DEVICE_TEST', kind: 'DEVICE', value: {}, fields: new Set(['structureId']) }],
+    });
+  }
+
   for (let source of [DATA_SOURCE.PROTOBUF, DATA_SOURCE.HOMEGRAPH]) {
     test('System dispatches GET and SET to the selected source: ' + source, async (context) => {
       let flow = await platformHarness(context);
@@ -403,13 +412,16 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
         set: context.mock.fn(async () => undefined),
       };
       flow.connection.homegraphAPI = homegraph;
-      flow.raw.DEVICE_TEST.source = source;
+      if (source === DATA_SOURCE.HOMEGRAPH) {
+        await selectHomeGraph(flow);
+      }
       let values = { uuid: 'DEVICE_TEST', target_temperature: 21 };
       await flow.device.set(values);
       assert.deepEqual(values, { uuid: 'DEVICE_TEST', target_temperature: 21 });
       let selected = source === DATA_SOURCE.PROTOBUF ? protobuf : homegraph;
       let other = source === DATA_SOURCE.PROTOBUF ? homegraph : protobuf;
-      assert.deepEqual(selected.set.mock.calls[0].arguments, ['DEVICE_TEST', { target_temperature: 21 }]);
+      assert.equal(typeof selected.set.mock.calls[0].arguments[2], 'function');
+      assert.deepEqual(selected.set.mock.calls[0].arguments.slice(0, 2), ['DEVICE_TEST', { target_temperature: 21 }]);
       let result = await flow.device.get({ uuid: 'DEVICE_TEST', sample: { selector: 1 }, second: true });
       assert.equal(result.sample, source === DATA_SOURCE.PROTOBUF ? 'protobuf-reading' : 'homegraph-reading');
       assert.deepEqual(
@@ -429,19 +441,19 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
     flow.raw.DEVICE_TEST.source = 'unknown';
     let get = context.mock.method(flow.connection.googleProtobufAPI, 'get', () => assert.fail('Unexpected protobuf fallback'));
     let set = context.mock.method(flow.connection.googleProtobufAPI, 'set', () => assert.fail('Unexpected protobuf fallback'));
-    await assert.rejects(flow.device.set({ uuid: 'DEVICE_TEST', target_temperature: 21 }), /SET is not supported/);
-    assert.deepEqual(await flow.device.get({ uuid: 'DEVICE_TEST', sample: true }), { uuid: 'DEVICE_TEST', sample: undefined });
+    await assert.rejects(flow.device.set({ uuid: 'DEVICE_TEST', target_temperature: 21 }), /authorised device account/);
+    assert.equal(await flow.device.get({ uuid: 'DEVICE_TEST', sample: true }), undefined);
     assert.equal(get.mock.callCount(), 0);
     assert.equal(set.mock.callCount(), 0);
     assert.equal(
       flow.logs.some((entry) => String(entry.at(-1)).includes('GET is not supported')),
-      true,
+      false,
     );
   });
 
   test('HomeGraph device requests cannot trigger account discovery or protobuf fallback', async (context) => {
     let flow = await platformHarness(context);
-    flow.raw.DEVICE_TEST.source = DATA_SOURCE.HOMEGRAPH;
+    await selectHomeGraph(flow);
     flow.connection.homegraphAPI = new HomeGraphAPI();
     context.mock.method(flow.connection.homegraphAPI, 'connect', () => assert.fail('Device GET triggered discovery'));
     context.mock.method(flow.connection.googleProtobufAPI, 'get', () => assert.fail('Unexpected protobuf fallback'));
@@ -544,7 +556,7 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
     context.after(() => api.disconnect());
     await api.connect();
     flow.connection.homegraphAPI = api;
-    flow.raw.DEVICE_TEST.source = DATA_SOURCE.HOMEGRAPH;
+    await selectHomeGraph(flow);
     context.mock.method(flow.connection.googleProtobufAPI, 'get', () => assert.fail('Unexpected protobuf fallback'));
     let result = await flow.device.get({ uuid: 'DEVICE_TEST', camera_events: true });
     assert.deepEqual(result.camera_events, [
@@ -732,7 +744,8 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
     let send = context.mock.method(api, 'set', async () => undefined);
     let values = { uuid: flow.id, temperature_scale: 'F' };
     await flow.device.set(values);
-    assert.deepEqual(send.mock.calls[0].arguments, [flow.id, { temperature_scale: 'F' }]);
+    assert.equal(typeof send.mock.calls[0].arguments[2], 'function');
+    assert.deepEqual(send.mock.calls[0].arguments.slice(0, 2), [flow.id, { temperature_scale: 'F' }]);
     assert.deepEqual(values, { uuid: flow.id, temperature_scale: 'F' });
   });
 
@@ -1501,7 +1514,7 @@ import { fetchWrapper } from '../src/fetchWrapper/fetchWrapper.js';
     flow.connection.googleProtobufAPI.disconnect();
     pending.resolve({ json: async () => weather });
     await update;
-    assert.deepEqual(flow.raw.STRUCTURE_HOME.value, { fixture: { current: true } });
+    assert.deepEqual(flow.raw.STRUCTURE_HOME.value, { fixture: { current: true }, structure_info: { name: 'account-Protobuf-home' } });
   });
 
   test('Google camera event types use Nest-compatible kebab-case names', async (context) => {

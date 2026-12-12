@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for accessory UUID seed checks and home permissions.
 // Verify thermostat, Heat Link and temperature-sensor mappings across supported APIs.
 // Fixture setup remains local to the contract it supports.
 import { getResourceKey } from '../src/utils.js';
@@ -669,7 +670,7 @@ import hap from './helpers/homebridge-hap.js';
     assert.equal(Object.hasOwn(result.data, 'dataSource'), false);
     config.devices = [{ serialNumber: '22AA_FIXTURE', exclude: false, eveHistory: false }];
     let overridden = processRawData(undefined, raw, config)['22AA_FIXTURE'].data;
-    assert.equal(overridden.excluded, false);
+    assert.equal(overridden.excluded, true);
     assert.equal(overridden.eveHistory, false);
     assert.deepEqual(processRawData(undefined, raw, config, DEVICE_TYPE.LOCK), {});
   });
@@ -963,12 +964,14 @@ import hap from './helpers/homebridge-hap.js';
     });
   }
   for (let [plugin, home, device, excluded] of [
-    [false, undefined, undefined, false],
+    [false, undefined, undefined, true],
     [true, undefined, undefined, true],
-    [true, false, undefined, false],
+    [true, false, undefined, true],
     [false, true, undefined, true],
-    [true, true, false, false],
+    [true, true, false, true],
     [false, false, true, true],
+    [false, false, undefined, false],
+    [true, false, false, false],
   ]) {
     test('protobuf sensor exclusion precedence: ' + plugin + '/' + home + '/' + device, () => {
       let raw = rawData();
@@ -1225,8 +1228,8 @@ import hap from './helpers/homebridge-hap.js';
       let reported = heatlink(undefined, raw, config).LINK123.data;
       assert.equal(reported.softwareVersion, '3.4.5', 'reported firmware takes precedence');
       assert.equal(
-        HomeKitDevice.generateUUID('NestAccfactory', { hap }, reported.serialNumber),
-        HomeKitDevice.generateUUID('NestAccfactory', { hap }, mapped.data.serialNumber),
+        HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, reported.serialNumber),
+        HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, mapped.data.serialNumber),
       );
       if (source === 'protobuf') {
         value.heat_link.heatLinkSerialNumber.value = 'REPORTED123';
@@ -1464,12 +1467,12 @@ import hap from './helpers/homebridge-hap.js';
     assert.equal(link.softwareVersion, '2.1.2');
     let legacy = heatlink(undefined, rawData(), { options: {} }).HEATLINK_SERIAL.data;
     assert.equal(
-      HomeKitDevice.generateUUID('NestAccfactory', { hap }, link.serialNumber),
-      HomeKitDevice.generateUUID('NestAccfactory', { hap }, legacy.serialNumber),
+      HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, link.serialNumber),
+      HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, legacy.serialNumber),
     );
     assert.notEqual(
-      HomeKitDevice.generateUUID('NestAccfactory', { hap }, link.serialNumber),
-      HomeKitDevice.generateUUID('NestAccfactory', { hap }, parent.serialNumber),
+      HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, link.serialNumber),
+      HomeKitDevice.generateUUID('homebridge-nest-essentials', { hap }, parent.serialNumber),
     );
     assert.deepEqual(cloud.raw, before);
     let partial = heatlink(undefined, cloud.raw, { options: {} }).HEATLINK_SERIAL;

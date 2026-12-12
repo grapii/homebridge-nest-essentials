@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for command permission checks.
 // GoogleProtobufAPI
 // Part of homebridge-nest-accfactory
 //
@@ -14,7 +15,7 @@
 // enriched here before notifying consumers. Camera Foyer signalling
 // belongs to the WebRTC transport, not this account transport.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 
 // Define node.js modules
@@ -415,7 +416,8 @@ export default class GoogleProtobufAPI {
   // values contains Google setting names, e.g. { temperature_scale: 'C' }.
   // Success resolves without a value; SET does not mutate the committed cache.
   // AggregateError can mean partial cloud success; subscriptions reconcile actual state.
-  async set(resourceId, values) {
+  // The platform supplies a live route check for requests spanning multiple writes.
+  async set(resourceId, values, permitted = () => true) {
     let account = this.#options.session?.account;
 
     // Reject malformed requests before resource lookup or network work.
@@ -451,6 +453,7 @@ export default class GoogleProtobufAPI {
     let isCurrent = () => {
       let current = this.resources.get(resourceId);
       return (
+        permitted() === true &&
         this.#observation === observation &&
         this.#options.session.account === account &&
         account.authorised === true &&
@@ -505,6 +508,11 @@ export default class GoogleProtobufAPI {
 
           // Submit the trait update for this setting and verify Google accepted it.
           if (update !== undefined) {
+            // Remote sensor writes target the parent thermostat. Require the
+            // same live home permission for the actual destination.
+            if (permitted(update.traitRequest.resourceId) !== true) {
+              throw new Error('Unavailable setting destination');
+            }
             let grpcResult = await observation.transport.command('nestlabs.gateway.v1.', 'TraitBatchApi', 'BatchUpdateState', {
               batchUpdateStateRequest: [update],
             });
@@ -856,19 +864,20 @@ export default class GoogleProtobufAPI {
           break;
         }
         // A thermostat owns the settings; a remote sensor resolves its parent within this account.
-        let parent =
+        let parents =
           resource.value?.remote_comfort_sensing_settings !== undefined
-            ? [resourceId, resource]
-            : [...this.resources].find(
+            ? [[resourceId, resource]]
+            : [...this.resources].filter(
                 ([, candidate]) =>
                   candidate.source === DATA_SOURCE.PROTOBUF &&
                   candidate.value?.remote_comfort_sensing_settings?.associatedRcsSensors?.some(
                     (sensor) => sensor.deviceId?.resourceId === resourceId,
                   ) === true,
               );
-        if (parent === undefined) {
+        if (parents.length !== 1) {
           break;
         }
+        let parent = parents[0];
         let settings = parent[1].value.remote_comfort_sensing_settings;
         // Off must identify the selected remote sensor; it cannot clear the thermostat or a replacement sensor.
         if (value === false && (parent[0] === resourceId || settings.activeRcsSelection?.activeRcsSensor?.resourceId !== resourceId)) {

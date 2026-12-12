@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for platform identity, documentation link and credential cancellation checks and home permissions.
 // Fabricated credentials exercise draft preservation, review and cancellation without network access.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -11,8 +12,20 @@ import { startSetup } from '../homebridge-ui/public/main.js';
 const credentials = { issueToken: 'https://accounts.google.com/token', cookie: 'SIDCC=fabricated-cookie' };
 const account = { name: 'Existing', type: 'google', ...credentials, exclude: true, custom: { preserve: true } };
 const configs = [
-  { platform: 'NestAccfactory', accounts: [account], homes: [{ name: 'Home' }], devices: [{ serialNumber: 'SERIAL' }], unknown: 1 },
+  { platform: 'NestEssentials', accounts: [account], homes: [{ name: 'Home' }], devices: [{ serialNumber: 'SERIAL' }], unknown: 1 },
 ];
+
+test('first Essentials setup leaves an upstream platform block untouched', () => {
+  const upstream = { platform: 'NestAccfactory', accounts: [account] };
+  const before = structuredClone(upstream);
+  const result = stageAccount([upstream], { name: 'New', type: 'google', credentials });
+  assert.deepEqual(upstream, before);
+  assert.deepEqual(result[0], before);
+  assert.equal(result.length, 2);
+  assert.equal(result[1].platform, 'NestEssentials');
+  assert.equal(result[1].name, 'Nest Essentials');
+  assert.equal(result[1].accounts.length, 1);
+});
 
 for (let type of ['google', 'nest']) {
   test('reviewed ' + type + ' account preserves unknown configuration and rejects stale reconnects', () => {
@@ -343,7 +356,7 @@ test('settings host checks both account types and edits Nest credentials using t
   let deferredCheck = undefined;
   let current = [
     {
-      platform: 'NestAccfactory',
+      platform: 'NestEssentials',
       accounts: [
         { ...account, exclude: false },
         { name: 'Nest', type: 'nest', access_token: 'fabricated-nest-token' },
@@ -703,7 +716,7 @@ for (const changedField of ['refreshToken', 'deviceId', undefined]) {
     get('manual-account-editor').hidden = true;
     const first = { name: 'A', type: 'googlehome', refreshToken: 'fabricated-refresh', deviceId: 'fixture-device', exclude: true };
     const second = { ...first, name: 'B', ...(changedField !== undefined ? { [changedField]: 'fabricated-replacement' } : {}) };
-    let draft = [{ platform: 'NestAccfactory', accounts: [first, second] }];
+    let draft = [{ platform: 'NestEssentials', accounts: [first, second] }];
     let finishCheck = undefined;
     let requests = 0;
     await startSettings(
@@ -826,7 +839,7 @@ test('Google Home imports only validated persistent fields and rejects master-to
 
 test('Google Home reconnect stages new credentials without changing unrelated fields or inheriting a stale device ID', () => {
   const original = { name: 'Home', type: 'googlehome', ...homeCredentials, exclude: true, advanced: 1, useHomeGraph: true };
-  const before = [{ platform: 'NestAccfactory', accounts: [original], options: { debug: true } }];
+  const before = [{ platform: 'NestEssentials', accounts: [original], options: { debug: true } }];
   const next = stageAccount(before, {
     name: 'Updated',
     type: 'googlehome',
@@ -942,7 +955,7 @@ test('Google Nest shows and submits only website credentials, including after sw
 for (let useHomeGraph of [true, false]) {
   test('Google Home reconnect checks and retains its selected backend: ' + useHomeGraph, async () => {
     const original = { name: 'Home', type: 'googlehome', ...homeCredentials, useHomeGraph };
-    const flow = await ui(undefined, [{ platform: 'NestAccfactory', accounts: [original] }]);
+    const flow = await ui(undefined, [{ platform: 'NestEssentials', accounts: [original] }]);
     await flow.controls.open('googlehome', 0);
     flow.get('google-home-refresh').value = 'replacement-fabricated-refresh';
     await flow.get('connect').emit();
@@ -982,7 +995,7 @@ for (const [type, field, initial] of [
       defaultView: { requestAnimationFrame: (callback) => callback() },
     };
     get('manual-account-editor').hidden = true;
-    let configs = [{ platform: 'NestAccfactory', accounts: [{ name: 'Test', type, ...initial, exclude: true }] }];
+    let configs = [{ platform: 'NestEssentials', accounts: [{ name: 'Test', type, ...initial, exclude: true }] }];
     let requests = [];
     let reply = { status: 'success' };
     await startSettings(
@@ -1195,7 +1208,7 @@ async function deviceSettings(discover, devices = [{ serialNumber: 'MANUAL', cus
   document.getElementById('manual-account-editor').hidden = true;
   let config = [
     {
-      platform: 'NestAccfactory',
+      platform: 'NestEssentials',
       options: structuredClone(startup.options ?? {}),
       accounts: structuredClone(
         startup.accounts ?? [
@@ -2026,7 +2039,7 @@ test('Heat Link overrides use runtime boost presets and numeric temperature limi
   assert.equal(Object.hasOwn(flow.config.devices[0], 'hotwaterBoostTime'), false);
 });
 
-test('discovered device exclusion follows device, home and global precedence without persisting inherited values', async () => {
+test('device preferences follow global settings while the home gate remains independent', async () => {
   for (const global of [false, true]) {
     for (const homeExclude of [undefined, false, true]) {
       for (const deviceExclude of [undefined, false, true]) {
@@ -2045,13 +2058,15 @@ test('discovered device exclusion follows device, home and global precedence wit
         flow.get('home-picker').value = 'LAWSON';
         await flow.get('home-picker').emit('change');
         const homeToggle = flow.get('homes-list').children[0].querySelectorAll('input')[0];
-        assert.equal(homeToggle.checked, global !== true);
+        assert.equal(homeToggle.checked, false);
         if (homeExclude !== undefined) {
           homeToggle.checked = homeExclude !== true;
           await homeToggle.emit('change');
         }
         const deviceToggle = flow.get('devices-list').children[0].querySelectorAll('input')[0];
-        assert.equal(deviceToggle.checked, (deviceExclude ?? homeExclude ?? global) !== true);
+        assert.equal(deviceToggle.checked, (deviceExclude ?? global) !== true);
+        const help = flow.get('devices-list').children[0].querySelector('.editor-inclusion-help');
+        assert.equal(help.textContent.includes('Blocked'), homeExclude !== false);
         assert.equal(deviceToggle['aria-description'], deviceExclude === undefined ? 'Using default setting' : 'Device override');
         await setImmediate();
         assert.equal(flow.config.devices[0].exclude, deviceExclude, 'inherited values must remain absent from device configuration');
@@ -2111,7 +2126,7 @@ test('Google Home Edit exposes HomeGraph below Field Test and saves the changed 
 
 test('account staging validates backend choice and supports disabling an existing HomeGraph opt-in', () => {
   const original = { name: 'Home', type: 'googlehome', ...homeCredentials, useHomeGraph: true };
-  const configs = [{ platform: 'NestAccfactory', accounts: [original] }];
+  const configs = [{ platform: 'NestEssentials', accounts: [original] }];
   const next = stageAccount(configs, {
     name: 'Home',
     type: 'googlehome',
@@ -2190,7 +2205,7 @@ test('home and device header switches invert exclude, preserve inheritance on vi
   const device = flow.get('devices-list').querySelector('.selected-device');
   const deviceControl = device.querySelector('.editor-inclusion');
   const deviceEnabled = deviceControl.querySelector('input');
-  assert.equal(deviceEnabled.checked, true, 'the home inclusion overrides the global exclusion');
+  assert.equal(deviceEnabled.checked, false, 'the global device default still applies within an enabled home');
   assert.deepEqual(flow.config.devices, devicesBefore, 'opening a device does not create an override');
   assert.equal(deviceEnabled['aria-describedby'], device.querySelector('.editor-inclusion-help').id);
   assert.match(device.querySelector('.editor-inclusion-help').textContent, /Apple Home/);
@@ -4708,17 +4723,17 @@ function dialogHeaderFixture(document, footer) {
   const source = document.getElementById('project-header');
   source.hidden = false;
   const logo = make('img', 'project-logo');
-  logo.src = 'http://localhost/api/plugins/settings-ui/homebridge-nest-accfactory/icons/logo.png';
-  logo.alt = 'Nest Accfactory project logo';
-  const heading = make('h1', undefined, 'Nest Accfactory');
+  logo.src = 'http://localhost/api/plugins/settings-ui/homebridge-nest-essentials/icons/essentials.svg';
+  logo.alt = 'Nest Essentials project logo';
+  const heading = make('h1', undefined, 'Nest Essentials');
   const website = make('a', 'project-website', 'Your Nest devices. In Apple Home.');
-  website.href = 'https://n0rt0nthec4t.dev/homebridge-nest-accfactory';
+  website.href = 'https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md';
   website.getAttribute = () => 'Project website (opens in a new tab)';
   source.append(logo, heading, website);
   const title = make('h4', 'modal-title');
   title.id = 'native-dialog-title';
   title.ownerDocument = host;
-  const original = make('span', undefined, 'Nest Accfactory');
+  const original = make('span', undefined, 'Nest Essentials');
   title.append(original);
   Object.defineProperty(title, 'childNodes', { get: () => title.children });
   Object.defineProperty(title, 'classList', {
@@ -4745,7 +4760,7 @@ function dialogHeaderFixture(document, footer) {
   const modal = make('section', 'modal-content');
   modal.append(header, body, nativeFooter);
   document.defaultView.frameElement = frame;
-  document.baseURI = 'http://localhost/api/plugins/settings-ui/homebridge-nest-accfactory/index.html';
+  document.baseURI = 'http://localhost/api/plugins/settings-ui/homebridge-nest-essentials/index.html';
   return { host, source, title, original, header, divider, modal, nativeFooter, close: footer.close, save: footer.save };
 }
 
@@ -4755,9 +4770,9 @@ test('dialog branding replaces only the native title and restores it on close', 
   assert.equal(fixture.source.hidden, true);
   const brand = fixture.title.querySelector('.nest-dialog-brand');
   assert.notEqual(brand, null);
-  assert.equal(brand.querySelector('img').src, 'http://localhost/api/plugins/settings-ui/homebridge-nest-accfactory/icons/logo.png');
-  assert.equal(brand.querySelector('.nest-dialog-brand-name').textContent, 'Nest Accfactory');
-  assert.equal(brand.querySelector('a').href, 'https://n0rt0nthec4t.dev/homebridge-nest-accfactory');
+  assert.equal(brand.querySelector('img').src, 'http://localhost/api/plugins/settings-ui/homebridge-nest-essentials/icons/essentials.svg');
+  assert.equal(brand.querySelector('.nest-dialog-brand-name').textContent, 'Nest Essentials');
+  assert.equal(brand.querySelector('a').href, 'https://github.com/grapii/homebridge-nest-essentials/blob/develop/README.md');
   assert.equal(fixture.title.id, 'native-dialog-title');
   assert.deepEqual(fixture.header.children, [fixture.title, fixture.close, fixture.divider]);
   assert.deepEqual(fixture.nativeFooter.children, [fixture.save]);
@@ -5195,4 +5210,36 @@ test('adding a checked account preserves existing verification and requires no r
     assert.equal(accountTile(flow.get, index).querySelector('img').src, 'icons/account-verified.png');
   }
   assert.equal(flow.requests.length, requests);
+});
+
+test('008A Google Home IPC failure and cancellation leave no credentials on screen', async () => {
+  const flow = await ui(async () => {
+    throw new Error(homeCredentials.refreshToken);
+  });
+  await flow.get('open-connection').emit();
+  flow.get('google-home-refresh').value = homeCredentials.refreshToken;
+  flow.get('google-home-device').value = homeCredentials.deviceId;
+  await flow.get('connect').emit();
+  assert.equal(flow.calls.length, 1);
+  const message = flow.get('connection-status').textContent;
+  assert.ok(message.length > 0 && !message.includes(homeCredentials.refreshToken));
+  await flow.get('cancel-connection').emit();
+  assert.ok(['google-home-refresh', 'google-home-device'].every((key) => flow.get(key).value === ''));
+  await flow.get('use-account').emit();
+  assert.equal(flow.updates.length, 0);
+});
+
+test('009 ambiguous discovered homes remain visibly blocked without staging an override', async () => {
+  const flow = await deviceSettings(async () => ({
+    status: 'success',
+    homes: [{ name: 'Garden', ambiguous: true }],
+    devices: [],
+  }));
+  await flow.get('discover-devices').emit();
+  const before = structuredClone(flow.config);
+  await flow.get('home-gallery').querySelector('.device-tile').emit();
+  const row = flow.get('homes-list').querySelector('.selected-home');
+  assert.equal(row.querySelector('.editor-inclusion').querySelector('input').disabled, true);
+  assert.match(row.querySelector('.editor-inclusion-help').textContent, /unique names/);
+  assert.deepEqual(flow.config, before);
 });

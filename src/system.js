@@ -1,5 +1,5 @@
 // System - cloud data and HomeKit device management
-// Part of homebridge-nest-accfactory
+// Modified by the Nest Essentials fork for identity, cache retirement, credential delivery and home permissions.
 //
 // Coordinates configuration, accounts and device modules. Commits source batches
 // to an account/source-scoped cache and coalesces changed fields for
@@ -10,7 +10,7 @@
 // accessory identity, routes GET/SET through the selected resource's account/API,
 // refreshes that account's camera credentials and collects opt-in support dumps.
 //
-// Code version 2026.12.10
+// Code version 2026.12.12
 // Mark Hulskamp
 'use strict';
 
@@ -22,21 +22,23 @@ import os from 'node:os';
 import HomeKitDevice from './HomeKitDevice.js';
 import Accounts from './accounts.js';
 import { loadDeviceModules, getDeviceHKCategory } from './devices.js';
-import { processConfig } from './config.js';
+import { processConfig, deviceFilter } from './config.js';
 import { getResourceKey } from './utils.js';
 import { createSupportDump } from './supportdump.js';
 
 // Define constants
-import { MIN_NODE_VERSION, DEVICE_TYPE } from './consts.js';
+import { MIN_NODE_VERSION, DEVICE_TYPE, DATA_SOURCE } from './consts.js';
 
 // Data flows from account callbacks through cache commits to accessory reconciliation.
 // HomeKit GET/SET handlers route back to the API owning the selected resource.
-export default class NestAccfactory {
+export default class NestEssentials {
   cachedAccessories = []; // Track restored cached accessories
 
   // Internal data only for this class
   #accounts = undefined; // Accounts manager
   #rawData = {}; // Account/source-scoped records and their mapping identities.
+  #homes = new Map(); // Unique explicitly enabled structure keys, shared across account views.
+  #permissionsChanged = false;
   #trackedDevices = new Map(); // One instance, routing and readiness record per accessory serial number.
   #pendingData = new Map(); // Coalesced fields/removals per account, not queued payloads
   #processingData = false; // One accessory reconciliation worker across account sources
@@ -92,6 +94,17 @@ export default class NestAccfactory {
       // and device modules are ready to receive cloud updates.
       this.#accounts = this.#createAccounts();
 
+      // With no possible grant, even an empty discovery result is conclusive.
+      // Retire only accessories handed to this platform by Homebridge.
+      if (this.cachedAccessories.length > 0 && this.#homeGrants().size === 0) {
+        try {
+          this.api.unregisterPlatformAccessories(HomeKitDevice.PLUGIN_NAME, HomeKitDevice.PLATFORM_NAME, this.cachedAccessories);
+          this.cachedAccessories = [];
+        } catch {
+          this.log?.warn?.('Unable to remove cached accessories with no enabled homes');
+        }
+      }
+
       // Stop startup when no enabled account has usable authentication details.
       if (this.#accounts.size === 0) {
         this?.log?.error?.('No active accounts have been specified in the JSON configuration. Please review');
@@ -112,6 +125,7 @@ export default class NestAccfactory {
       // Cleanup internal data
       this.#trackedDevices.clear();
       this.#pendingData.clear();
+      this.#homes.clear();
       this.#rawData = {};
       this.#supportDumpWriter = undefined;
       this.#accounts = undefined;
@@ -151,9 +165,12 @@ export default class NestAccfactory {
       log: this.log,
       onData: (uuid, batch) => this.#applyData(uuid, batch),
 
-      onAuthorised: async (uuid, account) => {
+      onAuthorised: async (uuid, account, { signal } = {}) => {
         // Notify any camera related devices (camera/doorbell/floodlight) of updated auth details.
         for (let [, trackedDevice] of this.#trackedDevices) {
+          if (signal?.aborted === true || account.authorised === false) {
+            return;
+          }
           if (typeof trackedDevice !== 'object' || trackedDevice === null || trackedDevice.ready !== true) {
             continue;
           }
@@ -168,7 +185,10 @@ export default class NestAccfactory {
           }
 
           // Refresh credentials only for cameras whose selected resource belongs to this account.
-          if (this.#rawData?.[trackedDevice.nest_google_device_uuid]?.connection !== uuid) {
+          if (
+            !this.#permitted(this.#rawData[trackedDevice.nest_google_device_uuid]) ||
+            this.#rawData?.[trackedDevice.nest_google_device_uuid]?.connection !== uuid
+          ) {
             continue;
           }
 
@@ -181,16 +201,75 @@ export default class NestAccfactory {
                 resourceId: this.#rawData[trackedDevice.nest_google_device_uuid].resourceId,
               },
             });
-          } catch (error) {
-            this?.log?.debug?.(
-              'Unable to update camera auth for tracked device "%s": %s',
-              trackedDevice.uuid,
-              typeof error?.message === 'string' ? error.message : String(error),
-            );
+          } catch {
+            this.log?.debug?.('Unable to update camera auth for a tracked device');
           }
         }
       },
     });
+  }
+
+  // Resolve only native relationships. A manual serial, mapped alias or cached
+  // home never proves membership. Account, source and kind are part of the key.
+  #homeKey(raw) {
+    if (raw === undefined) {
+      return;
+    }
+    let id =
+      raw.kind === 'STRUCTURE'
+        ? raw.resourceId
+        : raw.source === DATA_SOURCE.PROTOBUF
+          ? raw.value.device_info?.pairerId?.resourceId
+          : raw.value.structureId;
+    if (typeof id === 'string' && id.trim() !== '') {
+      return getResourceKey(raw.connection, raw.source, id, 'STRUCTURE');
+    }
+  }
+
+  #permitted(raw) {
+    return this.#homes.has(this.#homeKey(raw));
+  }
+
+  #homeGrants() {
+    let grants = new Map();
+    let seen = new Set();
+    for (let home of this.config.homes) {
+      let name = home.name.trim().toUpperCase();
+      if (home.exclude === false && !seen.has(name)) {
+        grants.set(name, home);
+      } else {
+        grants.delete(name);
+      }
+      seen.add(name);
+    }
+    return grants;
+  }
+
+  #refreshHomes() {
+    // Name selectors are global. A second matching structure in any account
+    // makes the name ambiguous, even if the first one was already published.
+    let names = new Map();
+    for (let [key, raw] of Object.entries(this.#rawData)) {
+      if (raw.kind !== 'STRUCTURE') {
+        continue;
+      }
+      let name = raw.source === DATA_SOURCE.PROTOBUF ? raw.value.structure_info?.name : raw.value.home?.name;
+      if (typeof name === 'string' && name.trim() !== '') {
+        let label = name.trim().toUpperCase();
+        names.set(label, names.has(label) ? undefined : key);
+      }
+    }
+    let homes = new Map();
+    for (let [name, grant] of this.#homeGrants()) {
+      let key = names.get(name);
+      if (key !== undefined) {
+        homes.set(key, grant);
+      }
+    }
+    if (homes.size !== this.#homes.size || [...homes].some(([key, row]) => this.#homes.get(key) !== row)) {
+      this.#permissionsChanged = true;
+    }
+    this.#homes = homes;
   }
 
   // Ingestion: commit source changes before acknowledging the API batch.
@@ -200,6 +279,7 @@ export default class NestAccfactory {
       return false;
     }
     let changedData = new Map();
+    let structuresChanged = false;
 
     // Apply patches in source order. Retired subscription work must stop at the next boundary.
     for (let change of batch.changes) {
@@ -215,6 +295,8 @@ export default class NestAccfactory {
       // native request ID. Each identity is used only at its corresponding boundary.
       let mappingId = change.mappingId ?? resourceId;
 
+      let previous = this.#rawData[resourceId];
+      structuresChanged ||= change.kind === 'STRUCTURE';
       if (change.remove === true) {
         // Reconcile cached fallbacks before removing accessories that selected this resource.
         delete this.#rawData[resourceId];
@@ -231,9 +313,14 @@ export default class NestAccfactory {
         source: batch.source,
         resourceId: change.resourceId,
         mappingId,
-        home: change.home ?? this.#rawData[resourceId]?.home,
+        kind: change.kind,
+        home: change.home ?? previous?.home,
         value: { ...this.#rawData[resourceId]?.value, ...change.value },
       };
+
+      if (previous !== undefined && this.#homeKey(previous) !== this.#homeKey(this.#rawData[resourceId])) {
+        this.#permissionsChanged = true;
+      }
 
       // Combine field names when the same resource appears more than once in a batch.
       let changed = changedData.get(resourceId) ?? { fields: new Set(), mappingId };
@@ -249,6 +336,9 @@ export default class NestAccfactory {
 
     // Queue accessory notifications only after this batch has finished updating the cache.
     if (batch.isCurrent() === true) {
+      if (structuresChanged) {
+        this.#refreshHomes();
+      }
       let pending = this.#pendingData.get(uuid);
 
       if (pending === undefined) {
@@ -319,10 +409,17 @@ export default class NestAccfactory {
         continue;
       }
 
+      // REMOVE clears the instance reference. Never restore the retired object on rediscovery.
+      trackedDevice.ready = false;
+      trackedDevice.routes?.clear();
+      let retired = trackedDevice.instance?.accessory;
       await HomeKitDevice.message(trackedDevice.uuid, HomeKitDevice.REMOVE, {});
 
       // An awaited removal must not delete a replacement registered under the same serial number.
       if (this.#trackedDevices.get(serialNumber) === trackedDevice) {
+        if (retired !== undefined) {
+          this.cachedAccessories = this.cachedAccessories.filter((entry) => entry !== retired);
+        }
         this.#trackedDevices.delete(serialNumber);
       }
     }
@@ -343,15 +440,18 @@ export default class NestAccfactory {
     // relationships so device state cannot include data from another account.
     // Ordinary deltas revisit their owner. Removals revisit every account's full
     // cache so an unchanged surviving representation can become the fallback.
+    let reconcileAll = removed.size > 0 || this.#permissionsChanged;
+    this.#permissionsChanged = false;
     let views = new Map();
     for (let [accountId] of this.#accounts.entries()) {
-      if (removed.size === 0 && accountId !== uuid) {
+      if (!reconcileAll && accountId !== uuid) {
         continue;
       }
       views.set(accountId, {
         raw: {},
+        denied: {},
         keys: new Map(),
-        changed: removed.size > 0 ? undefined : new Map(),
+        changed: reconcileAll ? undefined : new Map(),
         config: { ...this.config, homes: this.config.homes?.map((home) => ({ ...home })) },
       });
     }
@@ -362,23 +462,34 @@ export default class NestAccfactory {
       let view = views.get(raw.connection);
       if (view !== undefined) {
         let id = raw.mappingId;
-        view.raw[id] = raw;
+        // Denied candidates may identify restored accessories for retirement,
+        // but must never participate in source selection or supply related traits.
+        let records = this.#permitted(raw) ? view.raw : view.denied;
+        records[id] = raw;
         view.keys.set(id, key);
 
-        // Bind home options only inside this account's mapping configuration.
-        // Runtime discovery must never overwrite shared user configuration.
-        if (raw.home !== undefined) {
-          Object.assign(
-            view.config.homes?.find((home) => home?.name?.trim?.().toUpperCase() === raw.home.name?.trim?.().toUpperCase()) ?? {},
-            raw.home.values,
-          );
+        // Bind only the verified row. Never merge arbitrary source properties.
+        let home = this.#homes.get(key);
+        if (home !== undefined) {
+          let field = raw.source === DATA_SOURCE.PROTOBUF ? 'protobuf_home_uuid' : 'homegraph_home_uuid';
+          view.config.homes[this.config.homes.indexOf(home)][field] = id;
         }
       }
     }
 
-    if (removed.size === 0) {
+    if (!reconcileAll) {
       for (let [key, change] of changedData ?? []) {
         views.get(uuid)?.changed.set(change.mappingId ?? key, change);
+      }
+    }
+
+    let mappingViews = [];
+    for (let view of views.values()) {
+      if (Object.keys(view.denied).length > 0) {
+        mappingViews.push({ ...view, raw: view.denied });
+      }
+      if (Object.keys(view.raw).length > 0 || Object.keys(view.denied).length === 0) {
+        mappingViews.push(view);
       }
     }
 
@@ -391,7 +502,7 @@ export default class NestAccfactory {
 
       // Select account representations here before publishing their device state.
       let devices = {};
-      for (let [, view] of views) {
+      for (let view of mappingViews) {
         try {
           // Virtual home plugins use restored context only to retain established identities.
           let mapped = deviceModule.processRawData(this.log, view.raw, view.config, deviceType, view.changed, {
@@ -407,15 +518,26 @@ export default class NestAccfactory {
             }
             let key = view.keys.get(result.data.nest_google_device_uuid);
             let raw = this.#rawData[key];
-            if (raw === undefined) {
+            if (raw === undefined || view.raw[raw.mappingId] !== raw) {
               continue;
             }
 
+            let homeKey = this.#homeKey(raw);
+            let denied = !this.#homes.has(homeKey) || deviceFilter(this.config, serial).disabled;
+            if (denied || result.data.excluded === true) {
+              // A denied representation can retire a cache entry, never win
+              // selection over an allowed owner or complete fallback.
+              if (devices[serial] === undefined && result.full === true) {
+                devices[serial] = { ...result, data: { ...result.data, excluded: true, nest_google_device_uuid: key } };
+              }
+              continue;
+            }
             // Protect the published owner before comparing candidates in this pass.
             // Its own updates may be partial; replacing it requires a complete mapping.
             let priority = this.#accounts.get(raw.connection)?.sources?.get(raw.source)?.priority ?? 0;
-            let selectedKey = this.#trackedDevices.get(serial)?.nest_google_device_uuid;
-            let selected = this.#rawData[selectedKey];
+            let owner = this.#trackedDevices.get(serial);
+            let selectedKey = owner?.nest_google_device_uuid;
+            let selected = owner?.exclude === false && this.#permitted(this.#rawData[selectedKey]) ? this.#rawData[selectedKey] : undefined;
             let selectedPriority = this.#accounts.get(selected?.connection)?.sources?.get(selected?.source)?.priority ?? 0;
             if (selected !== undefined && selectedKey !== key) {
               // Within an account, the device mapper owns API preference and fallback.
@@ -432,6 +554,7 @@ export default class NestAccfactory {
             let previousPriority = this.#accounts.get(previousRaw?.connection)?.sources?.get(previousRaw?.source)?.priority ?? 0;
             if (
               previous !== undefined &&
+              previous.data.excluded !== true &&
               ((previous.full === true && result.full !== true) || (previous.full === result.full && previousPriority >= priority))
             ) {
               continue;
@@ -443,7 +566,7 @@ export default class NestAccfactory {
             for (let id of [result.data.nest_google_device_uuid, ...(result.relatedResources ?? [])]) {
               let target = view.keys.get(id);
               let resource = this.#rawData[target];
-              if (resource?.connection === raw.connection && resource?.source === raw.source) {
+              if (resource?.connection === raw.connection && resource?.source === raw.source && this.#homeKey(resource) === homeKey) {
                 routes.set(id, target);
                 routes.set(target, target);
               }
@@ -452,6 +575,7 @@ export default class NestAccfactory {
             devices[serial] = {
               ...result,
               routes,
+              homeKey,
               data: {
                 ...result.data,
                 nest_google_device_uuid: key,
@@ -467,7 +591,14 @@ export default class NestAccfactory {
       for (let [serialNumber, result] of Object.entries(devices)) {
         let deviceData = result.data;
         let trackedDevice = this.#trackedDevices.get(serialNumber);
+        if (trackedDevice?.exclude === true && deviceData.excluded === false && result.full === true) {
+          this.#trackedDevices.delete(serialNumber);
+          trackedDevice = undefined;
+        }
         let creating = trackedDevice === undefined;
+        if (!creating && deviceData.excluded === true) {
+          continue;
+        }
 
         // An incomplete fallback must not inherit the removed source's state or routing.
         if (removed.has(trackedDevice?.nest_google_device_uuid) === true && result.full !== true) {
@@ -489,6 +620,9 @@ export default class NestAccfactory {
           };
         }
 
+        if (deviceData.excluded !== true && (!this.#homes.has(result.homeKey) || this.#homeKey(resourceData) !== result.homeKey)) {
+          continue;
+        }
         if (creating === true) {
           // Only complete mappings with an explicit exclusion decision can establish identity.
           if (result.full !== true || typeof deviceData.excluded !== 'boolean') {
@@ -526,6 +660,7 @@ export default class NestAccfactory {
             if (accessory !== undefined) {
               try {
                 this.api.unregisterPlatformAccessories(HomeKitDevice.PLUGIN_NAME, HomeKitDevice.PLATFORM_NAME, [accessory]);
+                this.cachedAccessories = this.cachedAccessories.filter((entry) => entry !== accessory);
               } catch {
                 // Retain exclusion tracking even when Homebridge cannot remove the cached accessory.
               }
@@ -564,6 +699,7 @@ export default class NestAccfactory {
 
         // UPDATE hooks may issue requests, so install the selected routes before
         // delivering state and refresh camera credentials from the current session.
+        trackedDevice.homeKey = result.homeKey;
         trackedDevice.routes = result.routes;
         if (trackedDevice.ready !== true) {
           // Reuse partially configured services/controllers, updating the same
@@ -590,7 +726,7 @@ export default class NestAccfactory {
           }
           // Ingestion and shutdown can retire the source while ADD is awaiting
           // HomeKit. Use the same removal path for unfinished and ready records.
-          if (this.#rawData[resourceId] === undefined || this.#accounts === undefined) {
+          if (!this.#permitted(this.#rawData[resourceId]) || this.#accounts === undefined) {
             await this.#removeDevice(resourceId);
             continue;
           }
@@ -609,6 +745,12 @@ export default class NestAccfactory {
       }
     }
 
+    for (let tracked of this.#trackedDevices.values()) {
+      let id = tracked.nest_google_device_uuid;
+      if (!tracked.exclude && this.#rawData[id] !== undefined && !this.#permitted(this.#rawData[id])) {
+        await this.#removeDevice(id);
+      }
+    }
     for (let resourceId of removed) {
       // Ingestion can restore this resource while accessory delivery is awaiting HomeKit.
       if (this.#rawData[resourceId] === undefined) {
@@ -619,22 +761,32 @@ export default class NestAccfactory {
 
   // HomeKit routing: adapt device requests to the selected account/API without
   // interpreting cloud settings here; protocol validation belongs to each client.
-  async #set(device, values) {
-    // Routes express this accessory's permissions, not proof of current ownership.
-    // Recheck both records so removal or a source change cannot reuse an old route.
-    let selected = this.#rawData[device?.nest_google_device_uuid];
-    let account = this.#accounts?.get(selected?.connection);
-    let resource = this.#rawData[device?.routes?.get(values?.uuid)];
+  #route(device, values) {
+    let owner = device?.nest_google_device_uuid;
+    let target = device?.routes?.get(values?.uuid);
+    let selected = this.#rawData[owner];
+    let resource = this.#rawData[target];
+    let home = this.#homeKey(selected);
+    if (resource === undefined || device.homeKey !== home || !this.#homes.has(home) || this.#homeKey(resource) !== home) {
+      return;
+    }
 
-    if (
-      device?.ready !== true ||
-      typeof values !== 'object' ||
-      values === null ||
-      resource === undefined ||
-      resource.connection !== selected?.connection ||
-      resource.source !== selected?.source ||
-      account?.authorised !== true
-    ) {
+    // Retain the original home and resource keys across awaits. Ordinary
+    // telemetry replaces records without invalidating these associations.
+    let current = (relatedId = resource.resourceId) =>
+      device.nest_google_device_uuid === owner &&
+      (relatedId === resource.resourceId ||
+        this.#homeKey(this.#rawData[getResourceKey(resource.connection, resource.source, relatedId)]) === home) &&
+      device.routes.get(values.uuid) === target &&
+      this.#homes.has(home) &&
+      this.#homeKey(this.#rawData[owner]) === home &&
+      this.#homeKey(this.#rawData[target]) === home;
+    return { resource, current, account: this.#accounts?.get(selected.connection) };
+  }
+
+  async #set(device, values) {
+    let { account, resource, current } = this.#route(device, values) ?? {};
+    if (device?.ready !== true || typeof values !== 'object' || values === null || account?.authorised !== true) {
       throw new Error('SET requires an available authorised device account');
     }
 
@@ -647,23 +799,14 @@ export default class NestAccfactory {
     // HomeKit's routing identifier belongs to this adapter, not the cloud API.
     let settings = { ...values };
     delete settings.uuid;
-    return await api.set(resource.resourceId, settings);
+    return await api.set(resource.resourceId, settings, current);
   }
 
   async #get(device, values) {
     // Reads obey the same selected-owner and relationship boundaries as writes.
     // An unavailable target returns no data rather than falling back to another source.
-    let selected = this.#rawData[device?.nest_google_device_uuid];
-    let account = this.#accounts?.get(selected?.connection);
-    let resource = this.#rawData[device?.routes?.get(values?.uuid)];
-
-    if (
-      typeof values !== 'object' ||
-      values === null ||
-      resource === undefined ||
-      resource.connection !== selected?.connection ||
-      resource.source !== selected?.source
-    ) {
+    let { account, resource, current } = this.#route(device, values) ?? {};
+    if (typeof values !== 'object' || values === null || resource === undefined) {
       return;
     }
 
@@ -692,8 +835,14 @@ export default class NestAccfactory {
           throw new Error('GET is not supported for the selected device data source');
         }
         values[key] = await api.get(resource.resourceId, key, parameters);
+        if (!current()) {
+          return;
+        }
       } catch (error) {
         let request = { camera_snapshot: 'Camera snapshot', location_weather: 'Weather', camera_events: 'Camera events' }[key] ?? key;
+        if (!current()) {
+          return;
+        }
         this.log?.debug?.(
           '%s request failed for device uuid "%s". Error was "%s"',
           request,

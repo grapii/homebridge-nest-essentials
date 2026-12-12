@@ -1,3 +1,4 @@
+// Modified by the Nest Essentials fork for home permission checks.
 // Follow Google Observe -> cache -> mapper -> accessory -> HAP, and HomeKit SET -> cloud -> commit.
 // Only account authorisation and remote gRPC are replaced; platform and device code stay file-backed.
 import assert from 'node:assert/strict';
@@ -264,7 +265,7 @@ async function setup(context, options = {}, homegraph = false, withHeatLink = fa
   };
   let diagnostics = [];
   let log = Object.fromEntries(['debug', 'info', 'warn', 'error', 'success'].map((level) => [level, (...args) => diagnostics.push(args)]));
-  let platform = new Platform(log, { options: { eveHistory: false }, ...options }, api);
+  let platform = new Platform(log, { homes: [{ name: 'Home', exclude: false }], options: { eveHistory: false }, ...options }, api);
   context.after(async () => {
     if (device !== undefined) {
       await device.remove();
