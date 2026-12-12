@@ -1,12 +1,11 @@
+# Modified by the Nest Essentials fork for disabling helper releases on develop.
 name: Mac Sign-in Helper
 
-# Source changes produce test artifacts. Only helper version tags publish signed,
-# notarized releases; plugin versions and npm publishing are independent.
+# Retain helper tests. Signing and release are disabled on develop.
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['mac-sign-in-v*']
     paths:
       - 'tools/macos-sign-in/**'
       - '.github/workflows/macos-sign-in.yml'
@@ -64,7 +63,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mac-sign-in-v')
+    if: false
     needs: check
     runs-on: macos-15
     timeout-minutes: 45

@@ -1,14 +1,16 @@
 # Contributing
 
+> Modified by the Nest Essentials fork from homebridge-nest-accfactory beta.16 for setup, identity, hot water status research and release guidance. See [modifications](MODIFICATIONS.md).
+
 ## Development setup
 
 Use Node.js 22.13.0 or later within Node 22, Node 24 or Node 26 with Homebridge 2.x. Node 22 support is retained until 30 April 2027. The declared compatibility ranges in `package.json` are authoritative. Homebridge 1.x is no longer supported by the plugin; preserve independently supported standalone HAP environments in shared modules.
 
-Clone the repository with its shared submodules and install dependencies:
+Use `develop` for Nest Essentials. The default branch `main` preserves the upstream beta.16 implementation and its release workflows. Clone the development branch with its shared submodules and install dependencies:
 
 ```sh
-git clone --recurse-submodules https://github.com/n0rt0nthec4t/homebridge-nest-accfactory.git
-cd homebridge-nest-accfactory
+git clone --branch develop --recurse-submodules https://github.com/grapii/homebridge-nest-essentials.git
+cd homebridge-nest-essentials
 npm ci
 ```
 
@@ -48,7 +50,7 @@ Design security into the implementation. Enforce account and device boundaries, 
 
 Code must not emit credentials, OAuth tokens, cookies, authorisation headers, or credential-bearing URLs in logs or support dumps, including debug output and error paths. Use fabricated credentials in tests.
 
-Use redacted examples in issues and pull requests. Before sharing logs, support dumps, screenshots, or fixtures, check for and remove secrets and private account or device details. This review is an additional safeguard, not a substitute for preventing secret disclosure in code.
+GitHub Issues is disabled for this fork. Use redacted examples in pull requests. Before sharing logs, support dumps, screenshots, or fixtures, check for and remove secrets and private account or device details. This review is an additional safeguard, not a substitute for preventing secret disclosure in code.
 
 If you suspect a vulnerability, use GitHub private vulnerability reporting if enabled, or an established private maintainer contact. If neither route is available, use a public issue only to ask for a private way to get in touch, keeping vulnerability details out of the issue.
 
@@ -60,10 +62,10 @@ This project exposes device functionality through HomeKit services and character
 
 Custom characteristics must accurately represent the underlying device capability and use appropriate identifiers, data types, permissions and values.
 
-New plugin-owned custom HomeKit types use UUID v5 with the permanent project
+Inherited custom HomeKit types use UUID v5 with the permanent upstream
 namespace `FBDB87BD-3DCF-5B78-9699-80FA1610AEA1`, stored privately in `src/consts.js`.
 It was generated once from `uuidv5('homebridge-nest-accfactory', uuidv5.DNS)`.
-Keep the stored namespace unchanged even if the project is renamed.
+Keep that stored namespace and all existing types unchanged. Reserve the separate DNS-derived UUID v5 namespace `61E6875A-3A8D-5EA9-99BE-F1645F368D24` from `homebridge-nest-essentials` for future approved fork-specific types. No new type is introduced by the rename.
 
 Derive each type UUID from a permanent, case-sensitive identifier such as
 `characteristic.replace-by-date`. Use `characteristic.` for characteristic types
@@ -99,7 +101,9 @@ UUIDs and does not generate project-specific identities.
 | `characteristic.eco-mode` | `ECO_MODE` | `3EA35F7F-3CB1-5991-84B7-00B36A8CF698` | Boolean thermostat Eco control; On enables manual Eco, Off disables Eco | Active |
 | `characteristic.active-temperature-sensor` | `ACTIVE_TEMPERATURE_SENSOR` | `60076A74-7FE6-5CDA-B894-DABE078A14F8` | Active Temperature Sensor: read/write/notify Boolean; On selects this sensor, remote Off returns to the internal sensor, thermostat Off is rejected | Active |
 
-Where no appropriate HomeKit representation exists, do not expose the functionality through an unrelated service or characteristic:
+Nest Essentials permits a narrow investigation of optional read-only hot water sensors for verified scheduled periods and actual heating. This fork decision permits evaluating a repurposed standard service. It grants no implementation approval. Require accurate unavailable states, documented meanings, user disablement and actual Apple Home evaluation before selection. Writable status controls and invented temperatures are prohibited.
+
+The following general rules apply outside that investigation.
 
 - Do not create artificial switches, outlets, lights or other unrelated services to work around missing native HomeKit functionality.
 - Do not repurpose standard HomeKit characteristics or their defined values to represent unrelated device functionality.
@@ -107,7 +111,7 @@ Where no appropriate HomeKit representation exists, do not expose the functional
 
 Functionality without an appropriate HomeKit representation should remain in the Nest or Google app.
 
-This is an intentional project design constraint, not a missing feature to work around. Feature requests and pull requests must follow this policy. Proposals that conflict with these guidelines may be rejected.
+Feature requests and pull requests must follow this policy, including the limits of the investigation above.
 
 ## Making changes
 
@@ -131,10 +135,10 @@ Choose verification that covers the affected behaviour, including native-app and
 
 Describe what you tested and what remains unverified. For live checks, record relevant runtime, Homebridge/HAP and FFmpeg versions, device models, source API and observed outcomes. Never include credentials, cookies or tokens in fixtures, logs or issue reports.
 
-CI is configured to run checks with Node.js 22.13.0, 24 and 26 against Homebridge 2.4.0 and 2.5.0 on Ubuntu. Publish validation runs Node.js 22.13.0, 24 and 26 on Ubuntu, Windows and macOS using the locked Homebridge dependency. A separate media job runs real FFmpeg checks with Node.js 24. See `.github/workflows/test.yml`, `.github/workflows/npm-publish.yml` and `.github/workflows/media-tests.yml` for the configured jobs, and `package.json` for the declared compatibility ranges. A local pass does not establish that all CI combinations passed.
+[Test CI](.github/workflows/test.yml) covers Node.js 22.13.0, 24 and 26 with Homebridge 2.4.0 and 2.5.0 on Ubuntu. [Media tests](.github/workflows/media-tests.yml) use Node.js 24. On `develop`, the inherited publish workflow is retained only as a [test fixture](.github/tests/npm-publish.yml). Its cross-platform release matrix is inactive. Local results do not establish CI compatibility.
 
 ## Release notes
 
-Record meaningful alpha and beta changes under the current version in `PRERELEASE_NOTES.md`. Entries describe that pre-release only and are not cumulative. Once that version is published, record subsequent work under `[Unreleased]` until the next pre-release version is assigned during release preparation.
+Record meaningful alpha and beta changes under the current fork-specific version in `PRERELEASE_NOTES.md`. Entries describe that pre-release only and are not cumulative. Once that version is published, record subsequent work under `[Unreleased]` until the next pre-release version is assigned during release preparation.
 
 For a final release, consolidate meaningful outcomes into `CHANGELOG.md`. Shared modules may maintain their own code-date changelogs. Update existing source code-date metadata when changing those files, without changing unrelated package or release versions.

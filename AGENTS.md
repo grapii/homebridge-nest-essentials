@@ -1,16 +1,35 @@
-# homebridge-nest-accfactory — Agent Instructions
+# Homebridge – Nest Essentials contributor instructions
 
-Apply the `core-engineering-principles` skill to all code changes, reviews, refactors, and bug fixes in this repository.
+> Modified by the Nest Essentials fork from homebridge-nest-accfactory beta.16 for engineering guidance, working model and project scope. See [modifications](MODIFICATIONS.md).
 
-These project instructions take precedence where they narrow or override a general rule from the skill.
+This is an independently maintained fork of [homebridge-nest-accfactory](https://github.com/n0rt0nthec4t/homebridge-nest-accfactory). The engineering rules below adapt its beta.16 instructions. Preserve the upstream licence, copyright, notices, attribution and Git history. See [UPSTREAM.md](UPSTREAM.md).
 
-## Project
+## Identity and decision order
 
-`homebridge-nest-accfactory` provides HomeKit integration for Nest and Google Home devices through Homebridge.
+The package is `homebridge-nest-essentials`, display name **Nest Essentials**, platform alias `NestEssentials`, initial development version `0.1.0-alpha.1`. Keep publishing disabled until explicitly authorised. Use [the personal repository](https://github.com/grapii/homebridge-nest-essentials) only for explicitly authorised pushes. Never push to upstream or work repositories. Never publish to npm without explicit authorisation. Check workflow triggers before pushing tags or branches.
 
-Supported devices include cameras, doorbells, floodlight cameras, thermostats, Heat Links, Nest Protect, temperature sensors, Nest × Yale locks, weather accessories, and Home/Away accessories.
+Confirm the approved milestone and its scope before work. Establish a working isolated upstream baseline before functional changes. Preserve all existing functionality during baseline establishment. Retain the default protobuf API initially. Implement and verify hot water enhancements before streamlining. Maintain upstream compatibility where practical.
 
-Preserve existing device support and compatibility unless the change intentionally modifies it.
+Keep development and production completely separate. Never access or modify production without explicit product owner authorisation. Use isolated storage, bridge identity and caches. Never expose credentials, tokens, device identifiers, sensitive payloads or private configuration in any output. Use fabricated fixtures. Keep names, private installation details, personal paths and network details out of public additions.
+
+## Working model
+
+The product owner sets priorities, approves milestones, makes consequential product decisions and performs physical acceptance testing. Contributors and coding agents own design, implementation, testing and documentation within an approved milestone. Milestone approval does not grant permission for unrelated changes, live access, publication or pushes. Ask only for consequential decisions, required permissions, secure credential setup or physical testing. Reproduce suspected defects before remediation and respect the scope of assessment-only and regression-only milestones.
+
+## Target scope
+
+- Support Nest Learning Thermostat, UK/EU Nest Heat Link and Nest Protect through Homebridge HAP and Apple Home. Preserve child bridge support and optional Eve history.
+- Use Google Home refresh token and Device ID authentication with automatic renewal and reconnection. Discover multiple homes, require explicit inclusion and let home exclusion take precedence. Deny unknown or ambiguous homes. Apply device filters within permitted homes, including for manual configuration. Support global defaults with individual overrides.
+- Thermostat requirements cover current and target temperature, heating mode and control, actual activity, optional humidity and optional battery percentage disabled by default.
+- Provide manual hot water boost and cancellation with configurable duration. Keep read-only scheduled period ON/OFF and actual heating activity independent. Include schedule enabled status, next transition and remaining boost only where verified. Never infer scheduled activity solely from boiler activity or absence of boost. Verify field semantics independently for each API.
+- Protect must report smoke, carbon monoxide, connectivity, faults and low battery. Support optional motion or occupancy, supported replacement and expiry information, and optional battery percentage disabled by default. Never present unknown, missing, stale or invalid safety data as confirmed normal. Never clear an alarm because information disappeared.
+- Outside the final scope are cameras, doorbells, Yale locks, Nest Secure, weather stations, Home/Away occupancy accessories, streaming, FFmpeg, HomeKit Secure Video, legacy Google cookie and original Nest account authentication, and physical cylinder temperature monitoring. Matter is excluded from the initial release. The safeguards below apply to all inherited paths while present.
+
+## Engineering practice
+
+Apply `core-engineering-principles` when available. These repository rules take precedence and stand alone when it is unavailable. Trace callers and data ownership before editing. Prefer small, maintainable changes that preserve existing contracts. Avoid unrelated rewrites and formatting churn. Follow surrounding ESM conventions, ESLint and Prettier. Validate boundary inputs, handle partial failures explicitly, bound retries and clean up owned resources. Cover changed behaviour and failure paths with regression tests. Keep per-module line, function and branch coverage floors intact.
+
+Separate verified facts, assumptions and proposals. Never claim a test passed without evidence. Record exact versions, commands, results and outstanding checks. At the end of substantial work record evidence, decisions, known defects and outstanding work in the project documentation. Preserve upstream release records separately from fork changes. Documentation-only work does not require executing application code.
 
 ## Provenance and Attribution
 
@@ -25,7 +44,7 @@ Support provenance statements with specific evidence and identify uncertainty wh
 ## Runtime and Homebridge Support
 
 - Use `engines.node` and `engines.homebridge` in `package.json` for the declared runtime ranges.
-- The plugin supports Homebridge 2.x with Node.js 22.13.0 or later within Node 22, Node 24 and Node 26, as declared in `package.json`. Retain Node.js 22 support until 30 April 2027. Homebridge 1.x compatibility is no longer required for the plugin. Preserve independently supported standalone HAP environments in shared modules.
+- The inherited plugin supports Homebridge 2.x from 2.4.0 with Node.js 22.13.0 or later within Node 22, Node 24 and Node 26, as declared in `package.json`. Retain Node.js 22 support until 30 April 2027. Homebridge 1.x compatibility is no longer required for the plugin. Preserve independently supported standalone HAP environments in shared modules.
 - Use Node.js APIs available across the declared range. When validating Node.js 26, check the specific Homebridge version in use and report the pairing tested.
 
 ## Repository Map
@@ -41,7 +60,7 @@ Support provenance statements with specific evidence and identify uncertainty wh
 
 ## Documentation and JSDoc
 
-Do not add JSDoc solely because existing code is undocumented. Update existing JSDoc when a change makes it inaccurate. Add new JSDoc only when the task requests documentation, a new public or shared API needs a documented contract, or the surrounding documented interface requires it. Do not add JSDoc merely to satisfy the core skill.
+Do not add JSDoc solely because existing code is undocumented. Update existing JSDoc when a change makes it inaccurate. Add new JSDoc only when the task requests documentation, a new public or shared API needs a documented contract, or the surrounding documented interface requires it.
 
 Use ordinary comments for non-obvious implementation reasoning, protocol behaviour, lifecycle decisions, compatibility requirements, workarounds, and failure handling.
 
@@ -80,7 +99,11 @@ Nest REST and Google Observe/gRPC connections are long-running infrastructure. P
 
 Before removing a Nest fallback, establish that supported devices and accounts no longer require it.
 
-## Cameras and Doorbells
+## Transitional media safeguards
+
+The following camera, doorbell, streaming, HKSV and FFmpeg instructions apply only while those inherited components remain. They impose no permanent product requirement and must not block planned removal after baseline and hot water validation.
+
+### Cameras and Doorbells
 
 Trace camera changes across the affected layers, including camera plugin logic, `Streamer`, `StreamTransport`, WebRTC, NexusTalk, FFmpeg, RTP/H264 handling, media timelines, jitter buffering, snapshots, HomeKit live streaming, HomeKit Secure Video, and two-way audio.
 
@@ -100,7 +123,7 @@ A stale or stopping stream must not tear down its replacement.
 
 Ownership of transports, FFmpeg processes, timers, listeners, and gRPC connections must remain clear.
 
-## HomeKit Secure Video
+### HomeKit Secure Video
 
 HKSV is required for supported camera and doorbell accessories.
 
@@ -117,7 +140,7 @@ For changes affecting recording, identify and verify the affected parts of the r
 
 Do not assume behaviour verified for live streaming is automatically correct for HKSV recording.
 
-## FFmpeg
+### FFmpeg
 
 Camera live streaming, HKSV recording, and talkback depend on FFmpeg.
 
@@ -130,7 +153,7 @@ Camera live streaming, HKSV recording, and talkback depend on FFmpeg.
 
 Avoid unnecessary FFmpeg probes, particularly in frequently constructed or latency-sensitive paths.
 
-## Streaming Performance
+### Streaming Performance
 
 RTP processing, jitter buffering, H264 handling, media timelines, and output scheduling are latency-sensitive paths.
 
@@ -150,11 +173,13 @@ Preserve bounded buffering, decoder recovery, and stream correctness. Support an
 
 Follow the [native HomeKit functionality policy in CONTRIBUTING.md](CONTRIBUTING.md#native-homekit-functionality) when implementing or reviewing device functionality.
 
-Only expose device functionality through HomeKit services and characteristics that accurately represent its purpose. Prefer standard HomeKit representations. A custom characteristic can be appropriate when it accurately represents a real device capability and follows the identifier, data type, permission, and value requirements in `CONTRIBUTING.md`. A project maintainer decides whether to accept a new custom characteristic. An explicit implementation request from a maintainer is sufficient authorisation to proceed.
+The sole fork exception is [hot water status research](CONTRIBUTING.md#native-homekit-functionality). Optional, read-only standard HAP sensors may be evaluated for verified scheduled periods and actual heating. Require separate implementation approval and Apple Home evaluation before adopting a mapping. Never invent temperatures, make status writable or convert uncertainty to OFF. Document any repurposing and allow users to disable it.
 
-Do not create artificial switches, outlets, lights, or other unrelated services to work around missing native HomeKit functionality. Do not repurpose standard HomeKit characteristics or their defined values to represent unrelated device functionality.
+Otherwise expose device functionality only through HomeKit services and characteristics that accurately represent its purpose. Prefer standard HomeKit representations. A custom characteristic can be appropriate when it accurately represents a real device capability and follows the identifier, data type, permission, and value requirements in `CONTRIBUTING.md`. A project maintainer decides whether to accept a new custom characteristic. An explicit implementation request from a maintainer is sufficient authorisation to proceed.
 
-Where no appropriate HomeKit representation exists, leave the functionality unexposed. Making a workaround optional or disabled by default does not make it acceptable.
+Do not create artificial switches, outlets or lights for status. Outside the research exception, do not repurpose standard HomeKit characteristics or their defined values to represent unrelated device functionality.
+
+Leave functionality unexposed until an appropriate representation is approved. Optionality alone does not justify a workaround.
 
 ## Device Plugins
 
@@ -186,7 +211,7 @@ When suppressing expected errors or warnings, preserve visibility of unexpected 
 
 ## Security
 
-Apply the core skill's security-by-design principles to this plugin's account, device, network, and process boundaries. Preserve these protections in failure and recovery paths as well as successful operations. Follow the [security guidance in CONTRIBUTING.md](CONTRIBUTING.md#security).
+Apply security by design to this plugin's account, device, network, and process boundaries. Preserve these protections in failure and recovery paths as well as successful operations. Follow the [security guidance in CONTRIBUTING.md](CONTRIBUTING.md#security).
 
 When changing security-sensitive code, verify the affected paths:
 
@@ -204,7 +229,7 @@ Reuse the runtime or an existing dependency where it meets the requirement. When
 
 ## Project Documentation
 
-- During alpha or beta development, record meaningful changes under the current pre-release heading in `PRERELEASE_NOTES.md`. Each heading covers that release only. If no heading is established, flag the missing target and leave version assignment to release preparation.
+- During alpha or beta development, record meaningful changes under the current fork-specific pre-release heading once established in `PRERELEASE_NOTES.md`. Never add fork changes to an upstream release heading. Each heading covers that release only. If no heading is established, flag the missing target and leave version assignment to release preparation.
 - When preparing a final release, consolidate meaningful outcomes into `CHANGELOG.md`.
 - Shared modules such as `HomeKitDevice` may maintain a separate code-date changelog. Follow the module's existing convention.
 - Update existing code-version dates in modified source files using the task environment's current date in `YYYY.MM.DD` format. Use the local date as a fallback. Find source files with these dates using `rg -n -i 'code version' src`.

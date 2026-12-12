@@ -1,3 +1,21 @@
+# Nest Essentials change log
+
+> Modified by the Nest Essentials fork from homebridge-nest-accfactory beta.16 for development history above the preserved upstream entries. See [modifications](MODIFICATIONS.md).
+
+## Unreleased
+
+- 2026-12-11 — [Nest Essentials 0.1.0-alpha.1](PRERELEASE_NOTES.md) introduces a distinct package, platform, settings UI and accessory identity. Existing features remain in place. On `develop` the package is private and release automation is disabled.
+
+- 2026-12-11 — Completed documentation review and mapped 30 requirements to verification cases, including manual configuration, home exclusion precedence and conditional helper reuse.
+
+- 2026-12-11 — Recorded the upstream beta.16 baseline, project scope, required safety behaviour, research questions, test plan and development sequence. Documentation only. Runtime identity and behaviour remain unchanged.
+
+## Preserved upstream release history
+
+The following entries belong to homebridge-nest-accfactory. Fork releases will be recorded above this section.
+
+---
+
 # Change Log
 
 All notable changes to `homebridge-nest-accfactory` are documented in this file.  

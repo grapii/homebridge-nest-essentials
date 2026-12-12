@@ -1,3 +1,21 @@
+# Nest Essentials prerelease notes
+
+> Modified by the Nest Essentials fork from homebridge-nest-accfactory beta.16 for prerelease records above the upstream archive. See [modifications](MODIFICATIONS.md).
+
+## [0.1.0-alpha.1]
+
+- Homes now start disabled. Enable each uniquely named home explicitly before using its devices. Device preferences and manual entries cannot bypass the home rule. Revoking permission retires affected routes and accessories. If no home is enabled, startup removes restored accessories belonging to this platform.
+
+- Fixed authentication retries, token renewal timing and stale session cleanup. Sign-in failures now give recovery guidance. Limited authentication response sizes, tightened refresh token validation and removed private error text from session and transport diagnostics. Verified with offline fixtures only.
+
+- Added modification notices, corrected preview documentation links and documented the stale Protect and incomplete home filtering risks.
+
+- Fixed missing registration after rediscovery and repeated removal of excluded cache entries. Prevented excluded alternative resources from taking over a published accessory.
+
+- Established independent package, platform, settings UI and accessory identity. This local development version retains the upstream feature set. Publication is disabled on `develop`.
+
+## Archived upstream prereleases
+
 # Prerelease Changelog
 
 Notable recorded prerelease changes to `homebridge-nest-accfactory` are documented in this file.

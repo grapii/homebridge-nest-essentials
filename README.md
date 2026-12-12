@@ -1,3 +1,55 @@
+# Homebridge – Nest Essentials
+
+> Modified by the Nest Essentials fork from homebridge-nest-accfactory beta.16 for project identity, development guidance and safety warnings. See [modifications](MODIFICATIONS.md).
+
+> **Development preview — unpublished alpha. Do not use in production or rely on this build for safety monitoring.**
+>
+> Live authentication and physical device acceptance remain unverified. Home permissions have been tested with fabricated data only. After restart, stale Nest Protect data can appear normal before a fresh smoke or carbon monoxide reading arrives. Use fabricated data only.
+
+The default branch `main` preserves upstream beta.16 and its release workflows. Use [develop](CONTRIBUTING.md#development-setup) for this preview. GitHub Issues is disabled for the fork.
+
+An independently maintained [fork](UPSTREAM.md) for Nest Learning Thermostat, UK/EU Heat Link and Nest Protect in Apple Home through Homebridge HAP. The first planned enhancement separates scheduled domestic hot water periods from manual boost and reported heating activity.
+
+**Local development alpha · 0.1.0-alpha.1** — [Nest Essentials](https://github.com/grapii/homebridge-nest-essentials) uses package `homebridge-nest-essentials` and platform `NestEssentials`. Publishing is disabled on `develop`. This version retains the capabilities of [homebridge-nest-accfactory beta.16](UPSTREAM.md) and its original author credits. The fork is maintained by grapii and is independent of the upstream maintainer, Google and Homebridge. No affiliation or endorsement is implied.
+
+## Local setup
+
+Use a dedicated Homebridge 2.x installation with its own storage directory, bridge identity, ports and accessory cache. Never point development at a production profile. Build the checkout with `npm run build` and point the dedicated plugin link at its root. Add this entry to the development configuration's `platforms` array for offline startup.
+
+```json
+{
+  "platform": "NestEssentials",
+  "name": "Nest Essentials",
+  "accounts": []
+}
+```
+
+The empty account list intentionally produces a no-active-accounts warning. The settings UI retains Google Home, Google (Nest) and Nest account options. The archived sign-in guides below describe inherited behaviour. Do not enter real credentials during offline testing.
+
+**Migration warning** — The new package name changes accessory UUIDs. Keep storage separate. Existing cached accessories, UUID-based history, rooms and automations do not automatically migrate. Avoid running both plugins against the same devices.
+
+## Project documents
+
+- Start with [development setup](CONTRIBUTING.md#development-setup) and [project rules](AGENTS.md).
+- Review [provenance](UPSTREAM.md), [modifications](MODIFICATIONS.md), [pre-release notes](PRERELEASE_NOTES.md) and [changes](CHANGELOG.md).
+- Planning, requirements, verification evidence and research are maintained privately by the maintainer during the alpha.
+
+## Account setup during development
+
+The settings UI retains inherited sign-in forms. Keep accounts empty during offline checks. The account instructions in the archive below describe upstream behaviour only and have not been validated for this fork.
+
+## Home permissions in this fork
+
+Homes start disabled. In **Homes**, enable each home that should appear in Apple Home. The equivalent configuration for a fabricated home is `"homes": [{ "name": "Garden", "exclude": false }]`. A name alone does not grant permission. Use unique names across all accounts. Matching ignores case and surrounding whitespace. Duplicate names or duplicate settings block access. A name can match a different home if reused, so review settings after renames or account changes.
+
+Within an enabled home, `options.exclude` sets the device default and a device's `exclude` overrides it. Manual serial numbers only set preferences. A device needs a verified relationship to a permitted home before it can register or receive commands. The same rule applies to cached devices. With no enabled homes, startup unregisters the platform's restored accessories, which can affect room assignments and automations. The older precedence and defaults in the archived guide do not apply here.
+
+## Archived upstream guide for beta.16
+
+The following original guide documents the inherited plugin. Its installation links, support channels, release claims and configuration examples belong to upstream. Use the isolated development plan above for this fork.
+
+---
+
 <p align="center">
   <a href="https://github.com/n0rt0nthec4t/homebridge-nest-accfactory"><img src="branding/homebridge-nest-accfactory-256.png" alt="Nest Accfactory" width="140" height="140"></a>
 </p>
@@ -360,6 +412,8 @@ These settings apply to all devices. Most can be customised using device overrid
 | supportDump          | Log Nest/Google device data to help investigate a problem                                      | false               |
 
 Use `supportDump` when requested for troubleshooting. These dumps hide sign in details, personal information, network addresses and camera URLs. Other logs can still include device names and identifiers, so check them before sharing.
+
+<a id="devices"></a>
 
 ### Device Overrides
 
