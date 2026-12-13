@@ -2233,7 +2233,7 @@ test('home options, global defaults and manual override descriptions expose usef
   const flow = await deviceSettings(async () => ({ status: 'failed', devices: [] }));
   const before = structuredClone(flow.config);
   for (const row of flow.get('global-device-settings').querySelectorAll('.setting-row')) {
-    assert.equal(row.querySelector('input')['aria-describedby'], row.querySelector('.form-text').id);
+    assert.equal((row.querySelector('input') ?? row.querySelector('select'))['aria-describedby'], row.querySelector('.form-text').id);
   }
   const description = flow
     .get('devices-list')

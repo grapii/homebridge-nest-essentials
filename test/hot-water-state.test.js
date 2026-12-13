@@ -3,6 +3,9 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import hap from './helpers/homebridge-hap.js';
+import { importSource } from './helpers/import-source.js';
+import HomeKitDevice from '../src/HomeKitDevice/HomeKitDevice.js';
 import { getProtoType } from '../src/protobuf.js';
 import {
   ECO_MODE,
@@ -739,4 +742,344 @@ test('fabricated assumption failure modes: A1, A2, A5, A6, A7, A9, A11', () => {
   );
   assert.equal(a11.getState(BASE_MS + 1000).schedule, 'off');
   assert.equal(a11.getState(BASE_MS + 2000).schedule, 'pending');
+});
+
+test('production heatlink-hotwater state model: full lifecycle, timers, grace, Eco/Away and restart', async () => {
+  let { createHotWaterStateModel, normalizeScheduleSensorMode } = await importSource(
+    new URL('../src/plugins/heatlink-hotwater.js', import.meta.url),
+  );
+
+  assert.equal(normalizeScheduleSensorMode('occupancy'), 'occupancy');
+  assert.equal(normalizeScheduleSensorMode('contact'), 'contact');
+  assert.equal(normalizeScheduleSensorMode('invalid'), 'off');
+
+  let model = createHotWaterStateModel();
+  model.applyDeviceData(null, BASE_MS);
+  assert.equal(model.getState(BASE_MS).schedule, 'unavailable');
+  assert.equal(model.nextCheckDelayMs(BASE_MS), undefined);
+
+  // Unavailable when has_hot_water_control is false
+  model.applyDeviceData({ has_hot_water_control: false }, BASE_MS);
+  assert.deepEqual(model.getState(BASE_MS), {
+    boost: 'unavailable',
+    remaining: null,
+    schedule: 'unavailable',
+    scheduleTime: null,
+  });
+
+  // Active schedule, then boost start, boundary advance, and boost end
+  let boundary = BASE_SEC + 600;
+  let nextBoundary = BASE_SEC + 3600;
+  model.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_trait_present: true,
+      hot_water_control_active: false,
+      hot_water_next_transition: { seconds: String(boundary) },
+      hot_water_away_active: false,
+      hot_water_eco_present: true,
+      hot_water_eco_mode: ECO_MODE.INACTIVE,
+    },
+    BASE_MS,
+  );
+  assert.equal(model.getState(BASE_MS).schedule, 'off');
+  assert.equal(model.nextCheckDelayMs(BASE_MS), 600_000);
+
+  // Start boost -> latch 'off'
+  model.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: { seconds: String(BASE_SEC + 1800) },
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 1000,
+  );
+  assert.equal(model.getInternalState().latch, 'off');
+
+  // Boundary crossed -> latch toggles to 'on'
+  model.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_trait_present: true,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(nextBoundary) },
+      hot_water_changed_fields: ['hot_water_trait'],
+    },
+    (boundary + 20) * 1000,
+  );
+  assert.equal(model.getState((boundary + 20) * 1000).schedule, 'on');
+
+  // Planned renewal grace
+  model.onStreamLoss({ planned: true }, (boundary + 30) * 1000);
+  assert.equal(model.nextCheckDelayMs((boundary + 35) * 1000), PLANNED_RENEWAL_GRACE_MS - 5000);
+  assert.equal(model.getState((boundary + 35) * 1000).schedule, 'on');
+  assert.equal(model.getState((boundary + 30) * 1000 + PLANNED_RENEWAL_GRACE_MS).schedule, 'unknown');
+
+  // Pending timeout + restart
+  model.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_trait_present: true,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(nextBoundary) },
+    },
+    nextBoundary * 1000,
+  );
+  assert.equal(model.getState(nextBoundary * 1000).schedule, 'pending');
+  assert.equal(model.nextCheckDelayMs(nextBoundary * 1000 + 10_000), PENDING_TIMEOUT_MS - 10_000);
+  assert.equal(model.getState(nextBoundary * 1000 + PENDING_TIMEOUT_MS).schedule, 'unknown');
+
+  model.onRestart();
+  assert.equal(model.getState(nextBoundary * 1000 + PENDING_TIMEOUT_MS).schedule, 'unknown');
+
+  // Cover mode OFF, unknown mode, Away/Eco, boost-end carriedSchedule, A2 edit, and A6 partial water patch
+  let m2 = createHotWaterStateModel();
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_trait_present: true,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(BASE_SEC + 3600) },
+      hot_water_away_active: false,
+      hot_water_eco_present: true,
+      hot_water_eco_mode: ECO_MODE.INACTIVE,
+    },
+    BASE_MS,
+  );
+  assert.equal(m2.getState(BASE_MS).schedule, 'on');
+  // Start boost -> latch 'on', then end boost -> carriedSchedule 'on'
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: { seconds: String(BASE_SEC + 1800) },
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 1000,
+  );
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 2000,
+  );
+  assert.equal(m2.getState(BASE_MS + 2000).schedule, 'on');
+  // Explicit OFF clears carriedSchedule
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.OFF,
+      hot_water_boost_end: {},
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 3000,
+  );
+  assert.deepEqual(m2.getState(BASE_MS + 3000).scheduleTime, { kind: 'no-next-run' });
+  // Unknown mode -> unknown schedule
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: 99,
+      hot_water_boost_end: {},
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 4000,
+  );
+  assert.equal(m2.getState(BASE_MS + 4000).schedule, 'unknown');
+  // Eco active and Away active -> unknown
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_eco_present: true,
+      hot_water_eco_mode: ECO_MODE.MANUAL_ECO,
+      hot_water_changed_fields: ['hot_water_settings', 'eco_mode_state'],
+    },
+    BASE_MS + 5000,
+  );
+  assert.equal(m2.getState(BASE_MS + 5000).schedule, 'unknown');
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_eco_present: true,
+      hot_water_eco_mode: ECO_MODE.INACTIVE,
+      hot_water_trait_present: true,
+      hot_water_away_active: true,
+      hot_water_control_active: false,
+      hot_water_next_transition: { seconds: String(BASE_SEC + 3600) },
+      hot_water_changed_fields: ['eco_mode_state', 'hot_water_trait'],
+    },
+    BASE_MS + 6000,
+  );
+  assert.equal(m2.getState(BASE_MS + 6000).schedule, 'unknown');
+  // Recover from Away, start boost, then A2 schedule edit and A6 partial water patch
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_trait_present: true,
+      hot_water_away_active: false,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(BASE_SEC + 3600) },
+      hot_water_changed_fields: ['hot_water_trait'],
+    },
+    BASE_MS + 7000,
+  );
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: { seconds: String(BASE_SEC + 1800) },
+      hot_water_changed_fields: ['hot_water_settings'],
+    },
+    BASE_MS + 8000,
+  );
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_trait_present: true,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(BASE_SEC + 2400) },
+      hot_water_changed_fields: ['hot_water_trait'],
+    },
+    BASE_MS + 9000,
+  );
+  assert.equal(m2.getState(BASE_MS + 9000).schedule, 'unknown');
+  // A6 partial water patch (no nextTransitionTime)
+  m2.applyDeviceData(
+    {
+      has_hot_water_control: true,
+      hot_water_trait_present: true,
+      hot_water_control_active: false,
+      hot_water_next_transition: undefined,
+      hot_water_changed_fields: ['hot_water_trait'],
+    },
+    BASE_MS + 10_000,
+  );
+  assert.equal(m2.getState(BASE_MS + 10_000).schedule, 'unknown');
+});
+
+test('HeatLink provisional schedule sensor: off by default, occupancy/contact trial, and stream loss', async () => {
+  HomeKitDevice.PLUGIN_NAME = 'hot-water-state-test';
+  HomeKitDevice.PLATFORM_NAME = 'hot-water-state-test';
+  let { default: HeatLink } = await importSource(new URL('../src/plugins/heatlink.js', import.meta.url));
+  let C = hap.Characteristic;
+  let S = hap.Service;
+  let futureSec = Math.floor(Date.now() / 1000) + 3600;
+
+  async function makeHeatLink(overrides = {}) {
+    let deviceData = {
+      type: 'Heatlink',
+      manufacturer: 'Nest',
+      serialNumber: 'HL-TEST-1',
+      softwareVersion: '1.0.0',
+      model: 'Heat Link',
+      description: 'Boiler',
+      online: true,
+      has_hot_water_control: true,
+      has_hot_water_temperature: false,
+      hot_water_boost_active: false,
+      hotwaterBoostTime: 1800,
+      hot_water_settings_present: true,
+      hot_water_mode: HOT_WATER_MODE.SCHEDULE,
+      hot_water_boost_end: {},
+      hot_water_trait_present: true,
+      hot_water_control_active: true,
+      hot_water_next_transition: { seconds: String(futureSec) },
+      hot_water_away_active: false,
+      hot_water_eco_present: true,
+      hot_water_eco_mode: ECO_MODE.INACTIVE,
+      hotWaterScheduleSensor: 'off',
+      ...overrides,
+    };
+    let api = {
+      hap,
+      version: 2.5,
+      platformAccessory: hap.Accessory,
+      registerPlatformAccessories: () => {},
+      updatePlatformAccessories: () => {},
+      unregisterPlatformAccessories: () => {},
+    };
+    let instance = new HeatLink(undefined, api, deviceData);
+    await instance.add();
+    return { accessory: instance.accessory, instance, deviceData };
+  }
+
+  // Default 'off': no schedule sensor added.
+  let offCase = await makeHeatLink({ hotWaterScheduleSensor: 'off' });
+  assert.equal(offCase.accessory.getServiceById(S.OccupancySensor, 'hot-water-schedule'), undefined);
+  assert.equal(offCase.accessory.getServiceById(S.ContactSensor, 'hot-water-schedule'), undefined);
+  await offCase.instance.remove();
+
+  // 'occupancy' mode: OccupancyDetected + StatusActive + StatusFault
+  let occCase = await makeHeatLink({ hotWaterScheduleSensor: 'occupancy' });
+  let occService = occCase.accessory.getServiceById(S.OccupancySensor, 'hot-water-schedule');
+  assert.ok(occService, 'OccupancySensor should be added when hotWaterScheduleSensor is occupancy');
+  assert.equal(occService.getCharacteristic(C.OccupancyDetected).value, C.OccupancyDetected.OCCUPANCY_DETECTED);
+  assert.equal(occService.getCharacteristic(C.StatusActive).value, true);
+  assert.equal(occService.getCharacteristic(C.StatusFault).value, C.StatusFault.NO_FAULT);
+
+  // Switch to schedule off
+  await occCase.instance.update({
+    ...occCase.deviceData,
+    hot_water_control_active: false,
+    hot_water_changed_fields: ['hot_water_trait'],
+  });
+  assert.equal(occService.getCharacteristic(C.OccupancyDetected).value, C.OccupancyDetected.OCCUPANCY_NOT_DETECTED);
+
+  // Switch to 'contact' mode: OccupancySensor removed, ContactSensor added
+  await occCase.instance.update({
+    ...occCase.deviceData,
+    hotWaterScheduleSensor: 'contact',
+    hot_water_control_active: true,
+    hot_water_changed_fields: ['hot_water_trait'],
+  });
+  assert.equal(occCase.accessory.getServiceById(S.OccupancySensor, 'hot-water-schedule'), undefined);
+  let contactService = occCase.accessory.getServiceById(S.ContactSensor, 'hot-water-schedule');
+  assert.ok(contactService, 'ContactSensor should be added when hotWaterScheduleSensor switches to contact');
+  assert.equal(contactService.getCharacteristic(C.ContactSensorState).value, C.ContactSensorState.CONTACT_NOT_DETECTED);
+  assert.equal(contactService.getCharacteristic(C.StatusActive).value, true);
+
+  // Offline / stream loss -> StatusActive = false, StatusFault = GENERAL_FAULT
+  await occCase.instance.update({
+    ...occCase.deviceData,
+    hotWaterScheduleSensor: 'contact',
+    online: false,
+  });
+  assert.equal(contactService.getCharacteristic(C.StatusActive).value, false);
+  assert.equal(contactService.getCharacteristic(C.StatusFault).value, C.StatusFault.GENERAL_FAULT);
+
+  // Timer callback: schedule a transition 50 ms in the future and let the timer fire
+  let soonSec = Math.floor(Date.now() / 1000) + 1;
+  await occCase.instance.update({
+    ...occCase.deviceData,
+    hotWaterScheduleSensor: 'contact',
+    online: true,
+    hot_water_next_transition: { seconds: String(soonSec) },
+    hot_water_changed_fields: ['hot_water_trait'],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(contactService.getCharacteristic(C.StatusActive).value, false);
+
+  await occCase.instance.remove();
 });

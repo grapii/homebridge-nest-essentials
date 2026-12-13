@@ -23,6 +23,7 @@ import { getResourceKey, processSoftwareVersion, adjustTemperature, parseDuratio
 import { buildMappedObject, createMappingContext, hasRequiredFields, normaliseSourceContext } from '../translator.js';
 import { buildDeviceIdentity } from '../devices.js';
 import { getProtoType } from '../protobuf.js';
+import { createHotWaterStateModel, normalizeScheduleSensorMode } from './heatlink-hotwater.js';
 
 // Define constants
 import {
@@ -55,6 +56,9 @@ export default class NestHeatlink extends HomeKitDevice {
 
   thermostatService = undefined; // Hotwater temperature control
   switchService = undefined; // Hotwater heating boost control
+  scheduleService = undefined; // Provisional hot water schedule status sensor (Task 017)
+  #hotWaterModel = createHotWaterStateModel();
+  #hotWaterTimer = undefined;
 
   onAdd() {
     // If the heatlink supports hotwater temperature control
@@ -95,13 +99,19 @@ export default class NestHeatlink extends HomeKitDevice {
     this.switchService !== undefined && this.postSetupDetail('Boost time ' + this.#logHotwaterBoostTime(this.deviceData.hotwaterBoostTime));
     this.thermostatService !== undefined &&
       this.postSetupDetail('Temperature control (' + this.deviceData.hotwaterMinTemp + '–' + this.deviceData.hotwaterMaxTemp + '°C)');
+
+    this.#hotWaterModel.applyDeviceData(this.deviceData);
+    this.#syncScheduleSensor(this.deviceData);
   }
 
   onRemove() {
+    this.#clearHotWaterTimer();
     this.removeService(this.thermostatService);
     this.removeService(this.switchService);
+    this.removeService(this.scheduleService);
     this.thermostatService = undefined;
     this.switchService = undefined;
+    this.scheduleService = undefined;
   }
 
   onUpdate(deviceData) {
@@ -222,6 +232,13 @@ export default class NestHeatlink extends HomeKitDevice {
       // Hotwater boost status on or off
       this.switchService.updateCharacteristic(this.hap.Characteristic.On, deviceData.hot_water_boost_active === true);
     }
+
+    if (deviceData.online === false && this.deviceData?.online !== false) {
+      this.#hotWaterModel.onStreamLoss({ planned: false });
+    } else {
+      this.#hotWaterModel.applyDeviceData(deviceData);
+    }
+    this.#syncScheduleSensor(deviceData);
   }
 
   onMessage(type, message) {
@@ -345,6 +362,78 @@ export default class NestHeatlink extends HomeKitDevice {
         return this.deviceData?.hot_water_boost_active === true;
       },
     });
+  }
+
+  #clearHotWaterTimer() {
+    if (this.#hotWaterTimer !== undefined) {
+      clearTimeout(this.#hotWaterTimer);
+      this.#hotWaterTimer = undefined;
+    }
+  }
+
+  #syncScheduleSensor(deviceData = this.deviceData) {
+    this.#clearHotWaterTimer();
+    let sensorMode = normalizeScheduleSensorMode(deviceData?.hotWaterScheduleSensor);
+    let state = this.#hotWaterModel.getState();
+
+    if (sensorMode === 'off' || state.schedule === 'unavailable') {
+      for (let ServiceType of [this.hap.Service.OccupancySensor, this.hap.Service.ContactSensor]) {
+        let existing = this.accessory.getServiceById(ServiceType, 'hot-water-schedule');
+        if (existing !== undefined) {
+          this.removeService(existing);
+        }
+      }
+      this.scheduleService = undefined;
+      return;
+    }
+
+    let TargetService = sensorMode === 'contact' ? this.hap.Service.ContactSensor : this.hap.Service.OccupancySensor;
+    let OtherService = sensorMode === 'contact' ? this.hap.Service.OccupancySensor : this.hap.Service.ContactSensor;
+
+    let staleService = this.accessory.getServiceById(OtherService, 'hot-water-schedule');
+    if (staleService !== undefined) {
+      this.removeService(staleService);
+    }
+
+    let serviceName = (deviceData?.description ?? 'Heat Link') + ' Hot Water Schedule';
+    this.scheduleService = this.addService(TargetService, serviceName, 'hot-water-schedule');
+
+    if (sensorMode === 'occupancy') {
+      if (state.schedule === 'on' || state.schedule === 'off') {
+        this.scheduleService.updateCharacteristic(
+          this.hap.Characteristic.OccupancyDetected,
+          state.schedule === 'on'
+            ? this.hap.Characteristic.OccupancyDetected.OCCUPANCY_DETECTED
+            : this.hap.Characteristic.OccupancyDetected.OCCUPANCY_NOT_DETECTED,
+        );
+      }
+    } else if (state.schedule === 'on' || state.schedule === 'off') {
+      this.scheduleService.updateCharacteristic(
+        this.hap.Characteristic.ContactSensorState,
+        state.schedule === 'on'
+          ? this.hap.Characteristic.ContactSensorState.CONTACT_NOT_DETECTED
+          : this.hap.Characteristic.ContactSensorState.CONTACT_DETECTED,
+      );
+    }
+
+    let isActive = state.schedule === 'on' || state.schedule === 'off';
+    let isFault = state.schedule === 'unknown';
+    this.scheduleService.updateCharacteristic(this.hap.Characteristic.StatusActive, isActive);
+    this.scheduleService.updateCharacteristic(
+      this.hap.Characteristic.StatusFault,
+      isFault === true
+        ? this.hap.Characteristic.StatusFault.GENERAL_FAULT
+        : this.hap.Characteristic.StatusFault.NO_FAULT,
+    );
+
+    let delayMs = this.#hotWaterModel.nextCheckDelayMs();
+    if (delayMs !== undefined) {
+      this.#hotWaterTimer = setTimeout(() => {
+        this.#hotWaterTimer = undefined;
+        this.#syncScheduleSensor(this.deviceData);
+      }, Math.min(delayMs, 2147483647));
+      this.#hotWaterTimer.unref?.();
+    }
   }
 
   #logHotwaterBoostTime(time) {
@@ -619,6 +708,69 @@ const HEATLINK_FIELD_MAP = {
     },
   },
 
+  hot_water_settings_present: {
+    google: {
+      fields: ['hot_water_settings'],
+      translate: ({ raw }) => raw?.value?.hot_water_settings !== undefined,
+    },
+  },
+
+  hot_water_mode: {
+    google: {
+      fields: ['hot_water_settings'],
+      translate: ({ raw }) => raw?.value?.hot_water_settings?.mode,
+    },
+  },
+
+  hot_water_boost_end: {
+    google: {
+      fields: ['hot_water_settings'],
+      translate: ({ raw }) => raw?.value?.hot_water_settings?.boostTimerEnd,
+    },
+  },
+
+  hot_water_trait_present: {
+    google: {
+      fields: ['hot_water_trait'],
+      translate: ({ raw }) => raw?.value?.hot_water_trait !== undefined,
+    },
+  },
+
+  hot_water_control_active: {
+    google: {
+      fields: ['hot_water_trait'],
+      translate: ({ raw }) => raw?.value?.hot_water_trait?.controlActive === true,
+    },
+  },
+
+  hot_water_next_transition: {
+    google: {
+      fields: ['hot_water_trait'],
+      translate: ({ raw }) => raw?.value?.hot_water_trait?.nextTransitionTime,
+    },
+  },
+
+  hot_water_away_active: {
+    google: {
+      fields: ['hot_water_trait'],
+      translate: ({ raw }) => raw?.value?.hot_water_trait?.awayActive === true,
+    },
+  },
+
+  hot_water_eco_present: {
+    google: {
+      fields: ['eco_mode_state'],
+      translate: ({ raw }) => raw?.value?.eco_mode_state !== undefined,
+    },
+  },
+
+  hot_water_eco_mode: {
+    google: {
+      fields: ['eco_mode_state'],
+      translate: ({ raw }) => raw?.value?.eco_mode_state?.ecoMode,
+    },
+  },
+
   description: {
     required: true,
     google: {
@@ -765,6 +917,15 @@ export function processRawData(log, rawData, config, deviceType = undefined, cha
 
         tempDevice.logHotWaterEvents = deviceOptions?.logHotWaterEvents !== undefined
           ? deviceOptions.logHotWaterEvents === true : config?.options?.logHotWaterEvents === true;
+        tempDevice.hotWaterScheduleSensor = normalizeScheduleSensorMode(
+          deviceOptions?.hotWaterScheduleSensor ?? config?.options?.hotWaterScheduleSensor,
+        );
+        tempDevice.hot_water_changed_fields =
+          changedData !== undefined
+            ? ['eco_mode_state', 'hot_water_settings', 'hot_water_trait', 'hvac_equipment_capabilities'].filter((field) =>
+                candidate.fields.has(field),
+              )
+            : undefined;
 
         // Hot water boost duration allowed by Nest app presets
         tempDevice.hotwaterBoostTime = parseDurationToSeconds(deviceOptions?.hotwaterBoostTime, {

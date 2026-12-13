@@ -155,6 +155,12 @@
             "default": false,
             "description": "Show battery percentage in Apple Home. Low battery warnings are always shown. Applies to all supported devices unless overridden"
           },
+          "hotWaterScheduleSensor": {
+            "type": "string",
+            "enum": ["off", "occupancy", "contact"],
+            "default": "off",
+            "description": "Provisional read-only Apple Home sensor for hot water schedule status (HW-02). Disabled by default"
+          },
           "maxStreams": {
             "type": "integer",
             "default": 2,
@@ -253,6 +259,11 @@
             "logHotWaterEvents": {
               "type": "boolean",
               "description": "Write hot-water boost, heating activity and target-temperature changes to the Homebridge log"
+            },
+            "hotWaterScheduleSensor": {
+              "type": "string",
+              "enum": ["off", "occupancy", "contact"],
+              "description": "Provisional read-only Apple Home sensor for hot water schedule status (HW-02)"
             },
             "logThermostatEvents": {
               "type": "boolean",
@@ -453,6 +464,15 @@
         {
           "key": "options.batteryLevel",
           "title": "Battery percentage"
+        },
+        {
+          "key": "options.hotWaterScheduleSensor",
+          "title": "Hot water schedule sensor (trial)",
+          "titleMap": {
+            "off": "Disabled",
+            "occupancy": "Occupancy sensor",
+            "contact": "Contact sensor"
+          }
         },
         {
           "type": "fieldset",

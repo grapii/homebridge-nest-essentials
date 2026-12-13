@@ -64,6 +64,9 @@ function processConfig(config, log) {
   options.logMotionEvents = config.options?.logMotionEvents !== false; // Default to true if not explicitly set to false
   options.logThermostatEvents = config.options?.logThermostatEvents === true; // Routine thermostat events are opt-in
   options.batteryLevel = config.options?.batteryLevel === true; // Optional battery percentage is hidden unless enabled
+  options.hotWaterScheduleSensor = ['off', 'occupancy', 'contact'].includes(config.options?.hotWaterScheduleSensor) === true
+    ? config.options.hotWaterScheduleSensor
+    : 'off'; // Provisional hot water schedule sensor is off by default
 
   // Verbose Logging. Independent of Homebridge debug mode.
   options.debug = config.options?.debug === true;

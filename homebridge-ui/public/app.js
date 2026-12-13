@@ -1784,7 +1784,7 @@ export async function startSettings(homebridge, document) {
           : identity?.type === DEVICE_TYPE.THERMOSTAT
             ? ['batteryLevel', 'humiditySensor', 'fanDuration', 'logThermostatEvents']
             : identity?.type === DEVICE_TYPE.HEATLINK
-              ? ['hotwaterBoostTime', 'hotwaterMinTemp', 'hotwaterMaxTemp', 'logHotWaterEvents']
+              ? ['hotWaterScheduleSensor', 'hotwaterBoostTime', 'hotwaterMinTemp', 'hotwaterMaxTemp', 'logHotWaterEvents']
               : identity?.type === DEVICE_TYPE.PROTECT && identity.model?.endsWith(', wired)') === true
                 ? ['logMotionEvents']
                 : [];
@@ -1805,6 +1805,7 @@ export async function startSettings(homebridge, document) {
           hotwaterBoostTime: 'Hot water boost duration',
           hotwaterMinTemp: 'Minimum hot water temperature',
           hotwaterMaxTemp: 'Maximum hot water temperature',
+          hotWaterScheduleSensor: 'Hot water schedule sensor (trial)',
         };
         const eventLogging = ['logMotionEvents', 'logThermostatEvents', 'logHotWaterEvents'].includes(key);
         const cooldown = ['motionCooldown', 'doorbellCooldown'].includes(key);
