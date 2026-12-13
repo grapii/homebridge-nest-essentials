@@ -31,7 +31,7 @@ Baseline [homebridge-nest-accfactory v1.0.0-beta.16](UPSTREAM.md) at `b591fb518d
 ## Other classifications
 
 - Unchanged relocation from `.github/workflows/npm-publish.yml` to `.github/tests/npm-publish.yml`. The archived test fixture is byte-identical to upstream.
-- New fork files are `UPSTREAM.md`, `MODIFICATIONS.md`, `homebridge-ui/public/icons/essentials.svg`, `test/ownership.test.js`, `test/protect-safety.test.js` and `test/thermostat-heatlink.test.js`. Fork planning, requirements, verification and research documents previously in the repository are now maintained outside it.
+- New fork files are `UPSTREAM.md`, `MODIFICATIONS.md`, `homebridge-ui/public/icons/essentials.svg`, `test/ownership.test.js`, `test/protect-safety.test.js`, `test/thermostat-heatlink.test.js`, `test/hot-water-state.test.js` and `test/helpers/hot-water-fixtures.js`. Fork planning, requirements, verification and research documents previously in the repository are now maintained outside it.
 - The licence, original credits, submodule pins and inherited implementation history remain intact.
 
 ## Open source review
